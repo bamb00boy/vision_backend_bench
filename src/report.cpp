@@ -110,7 +110,7 @@ std::string to_json(const RunInfo& info, const RunResult& result) {
   }
   j += "]},\n";
   j += R"(  "backend": {"name": )" + json_string(info.backend) + R"(, "threads": )" +
-       std::to_string(info.threads) + "},\n";
+       std::to_string(info.threads) + R"(, "notes": )" + json_string(info.backend_notes) + "},\n";
   j += R"(  "pipeline": {"mode": )" + json_string(info.pipeline) + R"(, "queue": )" +
        std::to_string(info.queue) + "},\n";
   j += R"(  "cold_start_ms": {"load": )" + number(info.load_ms) + R"(, "first_run": )" +

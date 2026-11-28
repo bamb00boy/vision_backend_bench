@@ -39,7 +39,8 @@ vbb::RunInfo example_info() {
   info.fps = 30.0;
   info.decoder = "FFMPEG";
   info.model = "models/yolox_nano.onnx";
-  info.backend = "ort-cpu";
+  info.backend = "ort-coreml-ane";
+  info.backend_notes = "359 of the 362 nodes are run by Core ML";
   info.threads = 2;
   info.input_shape = {1, 3, 416, 416};
   info.load_ms = 40.0;
@@ -88,19 +89,20 @@ TEST(JsonString, EscapesQuotesBackslashesAndControlCharacters) {
 TEST(ToJson, HoldsTheSettingsAndEveryStage) {
   const std::string json = vbb::to_json(example_info(), example_result());
   EXPECT_TRUE(balanced(json)) << json;
-  for (const char* part : {
-           R"("video": {"path": "samples/clip.mp4", "width": 1920, "height": 1080, "fps": 30.000)",
-           R"("input_shape": [1, 3, 416, 416])",
-           R"("backend": {"name": "ort-cpu", "threads": 2})",
-           R"("pipeline": {"mode": "threaded", "queue": 4})",
-           R"("cold_start_ms": {"load": 40.0000, "first_run": 25.5000})",
-           R"("frames": {"timed": 2, "warmup": 30, "loops": 1})",
-           R"("throughput": {"wall_ms": 100.0000, "fps": 20.000})",
-           R"("read": {"p50": 1.0000, "p95": 1.0000, "mean": 1.5000, "min": 1.0000, "max": 2.0000)",
-           R"("latency": {)",
-           R"("per_frame": [1.0000, 2.0000])",
-           R"("detections_per_frame": [1, 0])",
-       }) {
+  for (
+      const char* part : {
+          R"("video": {"path": "samples/clip.mp4", "width": 1920, "height": 1080, "fps": 30.000)",
+          R"("input_shape": [1, 3, 416, 416])",
+          R"("backend": {"name": "ort-coreml-ane", "threads": 2, "notes": "359 of the 362 nodes are run by Core ML"})",
+          R"("pipeline": {"mode": "threaded", "queue": 4})",
+          R"("cold_start_ms": {"load": 40.0000, "first_run": 25.5000})",
+          R"("frames": {"timed": 2, "warmup": 30, "loops": 1})",
+          R"("throughput": {"wall_ms": 100.0000, "fps": 20.000})",
+          R"("read": {"p50": 1.0000, "p95": 1.0000, "mean": 1.5000, "min": 1.0000, "max": 2.0000)",
+          R"("latency": {)",
+          R"("per_frame": [1.0000, 2.0000])",
+          R"("detections_per_frame": [1, 0])",
+      }) {
     EXPECT_NE(json.find(part), std::string::npos) << "missing: " << part << "\nin:\n" << json;
   }
 }

@@ -108,6 +108,8 @@ int model_run(const vbb::Options& opt) {
               opt.model.c_str(), static_cast<long long>(shape[0]), static_cast<long long>(shape[1]),
               static_cast<long long>(shape[2]), static_cast<long long>(shape[3]),
               std::string(backend->name()).c_str(), opt.threads);
+  const std::string notes = backend->notes();
+  if (!notes.empty()) std::printf("        %s\n", notes.c_str());
 
   cv::VideoWriter writer;
   vbb::FrameCallback draw;
@@ -170,6 +172,7 @@ int model_run(const vbb::Options& opt) {
     info.decoder = reader.backend();
     info.model = opt.model.string();
     info.backend = std::string(backend->name());
+    info.backend_notes = notes;
     info.threads = opt.threads;
     info.input_shape = shape;
     info.load_ms = load_ms;

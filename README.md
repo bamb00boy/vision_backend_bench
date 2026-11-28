@@ -89,6 +89,44 @@ is YOLOX-Nano from [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apach
 it was exported to ONNX for YOLOX's 0.1.1rc0 release; the decoding of its output and the
 non-maximum suppression are done by vbb itself, in C++.
 
+## Backends
+
+The engine by which the model is run is chosen with `--backend`:
+
+| Backend | Engine | Run on | Precision |
+|---|---|---|---|
+| `ort-cpu` (default) | ONNX Runtime | the CPU | 32-bit |
+| `ort-coreml-cpu` | Core ML, through ONNX Runtime | the CPU | 32-bit |
+| `ort-coreml-gpu` | Core ML, through ONNX Runtime | the GPU | 32-bit |
+| `ort-coreml-ane` | Core ML, through ONNX Runtime | the Neural Engine | 16-bit |
+| `ort-coreml-all` | Core ML, through ONNX Runtime | Core ML's choice | 16-bit |
+
+The Core ML backends are built with the Apple layer (`-DVBB_APPLE=ON`, the default on macOS).
+Core ML is reached through ONNX Runtime's Core ML execution provider, by which the ONNX model is
+converted for Core ML when it's loaded. How much of the model is taken by Core ML is printed by
+vbb: 361 of the 362 nodes for the CPU and the GPU, and 359 for the Neural Engine. Core ML programs
+are made by ONNX Runtime in 32-bit floats, which can't be run by the Neural Engine (Core ML falls
+back to the CPU for them, as was confirmed with Core ML's compute plan), so the older
+NeuralNetwork format, which is run in 16-bit floats, is used for the Neural Engine and for
+`ort-coreml-all`.
+
+These were measured on an Apple M1 Pro, over 600 frames, with 2 CPU threads (single runs):
+
+| Backend | Load | Inference (p50) | Threaded | Sequential |
+|---|---:|---:|---:|---:|
+| `ort-cpu` | 0.1 s | 16.8 ms | 58.2 fps | 55.7 fps |
+| `ort-coreml-cpu` | 0.3 s | 15.6 ms | 63.6 fps | 52.9 fps |
+| `ort-coreml-gpu` | 0.35 s | 8.2 ms | 125.3 fps | 106.6 fps |
+| `ort-coreml-ane` | 2.0 s | 8.4 ms | 109.9 fps | 105.1 fps |
+| `ort-coreml-all` | 2.0 s | 8.4 ms | 119.0 fps | 104.9 fps |
+
+- The model was run fastest on the GPU: in half the time taken by ONNX Runtime on the CPU, and in
+  full 32-bit precision.
+- No time was saved on the Neural Engine over the GPU with this model. Instead, 2 s were spent at
+  load on compiling it for the Neural Engine, and its results were rounded to 16 bits.
+- More is gained from the threaded pipeline when the model is faster: 18% on the GPU, against 4%
+  on the CPU.
+
 ## Correctness
 
 vbb's results are compared with those of YOLOX's own Python code, stage by stage, on one frame of
@@ -104,6 +142,12 @@ ctest --preset release
 With the same OpenCV (4.14.0) and ONNX Runtime (1.32.0) on both sides, every stage was found to be
 identical to YOLOX's, bit for bit: the 416×416 input made from the frame, the model's raw output,
 the decoding of all 3549 of its rows, and the 10 boxes that are kept.
+
+The Core ML backends are compared with the same reference. In 32-bit floats (on the CPU and the
+GPU), every raw output was within 0.0002 of YOLOX's. In 16-bit floats (on the Neural Engine), the
+same 10 boxes were found, with an overlap of at least 0.992 with YOLOX's and scores within 0.01;
+one more box was kept, with a score of 0.3002, only just above the threshold of 0.3, where YOLOX's
+own score for it fell just below.
 
 ## Benchmarks
 

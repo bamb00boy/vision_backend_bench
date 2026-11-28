@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "vbb/types.hpp"
@@ -36,6 +37,10 @@ class Backend {
 
   // The model is run once on `in`, which must have the shape given by input_shape().
   virtual ModelOutput run(const ModelInput& in) = 0;
+
+  // Remarks on how the model is run, known once it's loaded, such as how much of it is taken by
+  // Core ML; empty when there are none.
+  [[nodiscard]] virtual std::string notes() const { return {}; }
 };
 
 // The backend called `name`, with no model loaded yet. std::invalid_argument is thrown for an

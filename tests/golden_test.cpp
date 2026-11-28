@@ -185,3 +185,105 @@ TEST(Golden, TheWholeChainMatchesYolox) {
   expect_same_boxes(found, read_boxes(golden("detections.bin")), 1e-2f, 1e-4f, post.score_thr,
                     1e-3f);
 }
+
+#if defined(VBB_HAS_APPLE)
+namespace {
+
+// How closely a Core ML backend is expected to agree with YOLOX's reference.
+struct CoreMLCase {
+  const char* backend;
+  float max_output_diff;  // the largest difference allowed in any of the model's raw outputs
+  float min_iou;          // the overlap with YOLOX's box needed for a box to count as the same
+  float score_tol;        // the largest difference allowed between their scores
+  float margin;           // boxes whose scores are this close to the threshold are left out
+};
+
+// The scores of `boxes`, for messages.
+std::string scores_text(const std::vector<vbb::Detection>& boxes) {
+  std::string text;
+  for (const vbb::Detection& d : boxes)
+    text += (text.empty() ? "" : ", ") + std::to_string(d.score);
+  return text;
+}
+
+// Each of YOLOX's boxes must be matched by one found box of the same class that overlaps it by at
+// least `min_iou`, with a score within `score_tol`, and nothing else may be found. As in
+// expect_same_boxes(), boxes whose scores are within `margin` of the threshold are left out.
+void expect_similar_boxes(std::vector<vbb::Detection> found, std::vector<vbb::Detection> expected,
+                          float min_iou, float score_tol, float threshold, float margin) {
+  const auto near_threshold = [&](const vbb::Detection& d) {
+    return std::abs(d.score - threshold) < margin;
+  };
+  std::erase_if(found, near_threshold);
+  std::erase_if(expected, near_threshold);
+  EXPECT_EQ(found.size(), expected.size()) << "the scores found: " << scores_text(found)
+                                           << "\nYOLOX's scores: " << scores_text(expected);
+  std::vector<bool> used(found.size(), false);
+  for (const vbb::Detection& e : expected) {
+    std::size_t best = found.size();
+    float best_iou = 0.0f;
+    for (std::size_t i = 0; i < found.size(); ++i) {
+      if (!used[i] && found[i].cls == e.cls && vbb::iou(found[i], e) > best_iou) {
+        best = i;
+        best_iou = vbb::iou(found[i], e);
+      }
+    }
+    if (best == found.size()) {
+      ADD_FAILURE() << "nothing found for YOLOX's box of class " << e.cls << ", score " << e.score;
+      continue;
+    }
+    used[best] = true;
+    EXPECT_GE(best_iou, min_iou) << "for YOLOX's box of class " << e.cls << ", score " << e.score;
+    EXPECT_LE(std::abs(found[best].score - e.score), score_tol)
+        << "for YOLOX's box of class " << e.cls << ", score " << e.score << " against "
+        << found[best].score;
+  }
+}
+
+class GoldenCoreML : public ::testing::TestWithParam<CoreMLCase> {};
+
+// The tolerances were set from what was measured on an M1 Pro, with room to spare. In 32-bit floats
+// (the MLProgram format, on the CPU and the GPU), every raw output was within 0.0002 of the
+// reference. In 16-bit floats (the NeuralNetwork format, on the Neural Engine, which is also Core
+// ML's choice for "all"), single raw outputs differed by up to 0.58, and the boxes are compared
+// instead: YOLOX's boxes were overlapped by at least 0.992, the scores differed by up to 0.0096,
+// and one box with a score of 0.3002 was kept that had just been left out by YOLOX, so the boxes
+// within 0.02 of the threshold aren't compared.
+INSTANTIATE_TEST_SUITE_P(
+    Ort, GoldenCoreML,
+    ::testing::Values(CoreMLCase{"ort-coreml-cpu", 1e-3f, 0.999f, 1e-3f, 1e-3f},
+                      CoreMLCase{"ort-coreml-gpu", 1e-3f, 0.999f, 1e-3f, 1e-3f},
+                      CoreMLCase{"ort-coreml-ane", 1.0f, 0.98f, 0.02f, 0.02f},
+                      CoreMLCase{"ort-coreml-all", 1.0f, 0.98f, 0.02f, 0.02f}),
+    [](const ::testing::TestParamInfo<CoreMLCase>& info) {
+      std::string name = info.param.backend;
+      std::ranges::replace(name, '-', '_');
+      return name;
+    });
+
+}  // namespace
+
+TEST_P(GoldenCoreML, MatchesYolox) {
+  if (!have_golden()) GTEST_SKIP() << "the reference is made by scripts/make_golden.py";
+  const CoreMLCase& c = GetParam();
+  const std::unique_ptr<vbb::Backend> backend = vbb::make_backend(c.backend, {.threads = 1});
+  backend->load(std::filesystem::path(VBB_MODELS_DIR) / "yolox_nano.onnx");
+  const std::vector<float> input = read_floats(golden("input.bin"));
+  ASSERT_EQ(input.size(), kInputCount);
+  const vbb::ModelOutput out = backend->run({.data = input.data(), .shape = {1, 3, 416, 416}});
+
+  const std::vector<float> expected = read_floats(golden("output.bin"));
+  ASSERT_EQ(out.data.size(), expected.size());
+  float largest = 0.0f;
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    largest = std::max(largest, std::abs(out.data[i] - expected[i]));
+  }
+  EXPECT_LE(largest, c.max_output_diff);
+
+  const vbb::PostprocessOptions post;
+  const std::vector<vbb::Detection> found =
+      vbb::nms(vbb::decode_yolox(out, input_size(), post.score_thr), post.iou_thr);
+  expect_similar_boxes(found, read_boxes(golden("detections.bin")), c.min_iou, c.score_tol,
+                       post.score_thr, c.margin);
+}
+#endif

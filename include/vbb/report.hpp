@@ -30,6 +30,7 @@ struct RunInfo {
   std::string decoder;
   std::string model;
   std::string backend;
+  std::string backend_notes;  // Backend::notes(), such as how much of the model is run by Core ML
   int threads = 0;
   std::array<std::int64_t, 4> input_shape{};
   double load_ms = 0.0;
