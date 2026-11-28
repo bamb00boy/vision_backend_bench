@@ -1,0 +1,11 @@
+# Bug-prone code, performance and modernisation checks. Two are off: easily-swappable-parameters
+# flags any function with adjacent parameters of one type (such as three float* colour planes),
+# and use-trailing-return-type would ask for `auto f() -> int` everywhere.
+Checks: >-
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  -bugprone-easily-swappable-parameters,
+  -modernize-use-trailing-return-type
+HeaderFilterRegex: '/(include/vbb|src|apps|tests|bench)/'

@@ -1,0 +1,25 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: FFmpeg development packages (OpenCV's video reader on Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libavcodec-dev libavformat-dev libswscale-dev
+      - uses: actions/cache@v6
+        with:
+          path: deps
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap.sh', '.python-version') }}
+          restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
+      - run: ./scripts/bootstrap.sh
+      - run: echo "$GITHUB_WORKSPACE/deps/bin" >> "$GITHUB_PATH"
+      - run: cmake --preset release -DVBB_APPLE=OFF   # hosted runners can't be relied on for GPU tests
+      - run: cmake --build --preset release
+      - run: ctest --preset release

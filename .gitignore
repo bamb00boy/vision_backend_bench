@@ -1,0 +1,17 @@
+# Everything scripts/bootstrap.sh installs: tools, SDKs, Python, caches. Delete it to uninstall.
+deps/
+# Build trees, one per preset. FetchContent downloads GoogleTest and Benchmark into them.
+build/
+# Python environment for scripts/ and python/
+.venv/
+__pycache__/
+models/
+samples/
+results/raw/
+third_party/YOLOX/
+*.pth
+# Editor and tool caches (clangd's index, for example)
+.cache/
+.DS_Store
+study_doc.md
+rough_start_guide.md

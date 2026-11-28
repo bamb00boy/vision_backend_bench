@@ -1,0 +1,3 @@
+# Google style, with 100-column lines.
+BasedOnStyle: Google
+ColumnLimit: 100
