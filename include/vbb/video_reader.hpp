@@ -19,6 +19,9 @@ class VideoReader {
   // reader's buffer, so it is only valid until the next call.
   std::optional<cv::Mat> next();
 
+  // Goes back to the first frame. False if that failed.
+  bool rewind();
+
   [[nodiscard]] int width() const { return width_; }
   [[nodiscard]] int height() const { return height_; }
   [[nodiscard]] double fps() const { return fps_; }
@@ -26,6 +29,7 @@ class VideoReader {
   [[nodiscard]] const std::string& backend() const { return backend_; }
 
  private:
+  std::string path_;
   cv::VideoCapture cap_;
   cv::Mat frame_;
   int width_ = 0;
@@ -37,11 +41,13 @@ class VideoReader {
 // How long each read took.
 struct ReadTimes {
   int warmup = 0;          // frames read, untimed, before timing started
+  int loops = 0;           // times the video was started again from the first frame
   std::vector<double> ms;  // one entry per timed frame
 };
 
-// Reads `warmup` frames without timing them, then times up to `frames` more reads. Stops early
-// if the video ends.
-ReadTimes time_reads(VideoReader& reader, int warmup, int frames);
+// Reads `warmup` frames without timing them, then times up to `frames` more reads. When the
+// video ends it stops early, or with `loop` starts again from the first frame; the rewind itself
+// isn't timed.
+ReadTimes time_reads(VideoReader& reader, int warmup, int frames, bool loop = false);
 
 }  // namespace vbb

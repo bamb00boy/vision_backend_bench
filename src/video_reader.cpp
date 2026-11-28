@@ -3,15 +3,16 @@
 #include <algorithm>
 #include <cstddef>
 #include <stdexcept>
+#include <utility>
 
 #include "vbb/timing.hpp"
 
 namespace vbb {
 
-VideoReader::VideoReader(const std::filesystem::path& path) {
+VideoReader::VideoReader(const std::filesystem::path& path) : path_(path.string()) {
   // Checked first because OpenCV's own message for a missing file is less clear.
-  if (!std::filesystem::exists(path)) throw std::runtime_error("no such video: " + path.string());
-  if (!cap_.open(path.string())) throw std::runtime_error("can't open video: " + path.string());
+  if (!std::filesystem::exists(path)) throw std::runtime_error("no such video: " + path_);
+  if (!cap_.open(path_)) throw std::runtime_error("can't open video: " + path_);
   width_ = static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_WIDTH));
   height_ = static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_HEIGHT));
   fps_ = cap_.get(cv::CAP_PROP_FPS);
@@ -24,17 +25,33 @@ std::optional<cv::Mat> VideoReader::next() {
   return frame_;
 }
 
-ReadTimes time_reads(VideoReader& reader, int warmup, int frames) {
+bool VideoReader::rewind() {
+  // Seeking is quick where the decoder supports it; reopening the file works everywhere.
+  return cap_.set(cv::CAP_PROP_POS_FRAMES, 0) || cap_.open(path_);
+}
+
+ReadTimes time_reads(VideoReader& reader, int warmup, int frames, bool loop) {
   ReadTimes t;
-  while (t.warmup < warmup && reader.next()) ++t.warmup;
-  t.ms.reserve(static_cast<std::size_t>(std::max(frames, 0)));
-  Timer timer;
-  for (int i = 0; i < frames; ++i) {
+  // Reads one frame and returns how long that took, or nothing once the video is over. With
+  // `loop`, the end of the video rewinds to the first frame instead, and only the read after the
+  // rewind is timed.
+  const auto read = [&]() -> std::optional<double> {
+    Timer timer;
     timer.start();
-    const bool got_frame = reader.next().has_value();
-    const double ms = timer.ms();
-    if (!got_frame) break;
-    t.ms.push_back(ms);
+    if (reader.next()) return timer.ms();
+    if (!loop || !reader.rewind()) return std::nullopt;
+    ++t.loops;
+    timer.start();
+    if (reader.next()) return timer.ms();
+    return std::nullopt;  // a video with no frames at all
+  };
+
+  while (t.warmup < warmup && read()) ++t.warmup;
+  t.ms.reserve(static_cast<std::size_t>(std::max(frames, 0)));
+  while (std::cmp_less(t.ms.size(), frames)) {
+    const std::optional<double> ms = read();
+    if (!ms) break;
+    t.ms.push_back(*ms);
   }
   return t;
 }

@@ -16,6 +16,7 @@ struct Options {
   std::filesystem::path json;       // --json: where to write the measurements
   std::filesystem::path draw;       // --draw: where to write the video with the boxes drawn on
   bool dry_run = false;             // --dry-run: only read the video, timing each frame
+  bool loop = false;                // --loop: start the video again when it ends
   bool help = false;                // --help
   bool version = false;             // --version
 };

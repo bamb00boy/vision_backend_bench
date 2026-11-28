@@ -74,6 +74,8 @@ Options parse_options(std::span<const std::string_view> args) {
       o.draw = value();
     } else if (name == "--dry-run") {
       flag(o.dry_run);
+    } else if (name == "--loop") {
+      flag(o.loop);
     } else if (name == "--help") {
       flag(o.help);
     } else if (name == "--version") {
@@ -90,13 +92,14 @@ Options parse_options(std::span<const std::string_view> args) {
 }
 
 std::string_view usage() {
-  return "usage: vbb --video FILE --dry-run [--frames N] [--warmup N]\n"
+  return "usage: vbb --video FILE --dry-run [--frames N] [--warmup N] [--loop]\n"
          "       vbb --version | --help\n"
          "\n"
          "  --video FILE   the video to read\n"
          "  --dry-run      only read the video, timing each frame (the only mode so far)\n"
          "  --frames N     frames to time (default 600)\n"
          "  --warmup N     frames to read first, untimed (default 30)\n"
+         "  --loop         when the video ends, start again from the first frame\n"
          "\n"
          "Coming with the model backends: --model, --backend, --json and --draw.\n";
 }

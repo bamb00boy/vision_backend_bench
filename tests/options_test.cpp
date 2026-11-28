@@ -35,7 +35,10 @@ TEST(Options, HasDefaults) {
   EXPECT_EQ(o.warmup, 30);
   EXPECT_EQ(o.backend, "ort-cpu");
   EXPECT_TRUE(o.model.empty());
+  EXPECT_FALSE(o.loop);
 }
+
+TEST(Options, ReadsLoop) { EXPECT_TRUE(parse({"--video", "v.mp4", "--dry-run", "--loop"}).loop); }
 
 TEST(Options, ReadsEveryOption) {
   const vbb::Options o =
@@ -78,6 +81,7 @@ TEST(Options, RejectBadArgumentsByName) {
   expect_error({"--video", "v.mp4", "--dry-run", "--warmup", "-1"},
                "--warmup needs a whole number");
   expect_error({"--video", "v.mp4", "--dry-run=yes"}, "--dry-run doesn't take a value");
+  expect_error({"--video", "v.mp4", "--dry-run", "--loop=1"}, "--loop doesn't take a value");
   expect_error({"--video", "v.mp4", "--dry-run", "extra"}, "unexpected argument 'extra'");
   expect_error({"--dry-run"}, "--video is required");
   expect_error({"--video", "v.mp4"}, "--model is required");

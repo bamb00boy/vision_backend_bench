@@ -1,10 +1,10 @@
 // vbb: the command-line tool and benchmark harness. So far it can time how fast a video is read
 // (--dry-run); running the models comes next.
-#include <cstddef>
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "vbb/options.hpp"
@@ -21,14 +21,19 @@ int dry_run(const vbb::Options& opt) {
   vbb::VideoReader reader(opt.video);
   std::printf("video:  %s (%dx%d, %.2f fps, decoded by %s)\n", opt.video.c_str(), reader.width(),
               reader.height(), reader.fps(), reader.backend().c_str());
-  const vbb::ReadTimes t = vbb::time_reads(reader, opt.warmup, opt.frames);
+  const vbb::ReadTimes t = vbb::time_reads(reader, opt.warmup, opt.frames, opt.loop);
   if (t.ms.empty()) {
     std::fprintf(stderr, "vbb: the video ended during the %d warm-up frames\n", t.warmup);
     return 1;
   }
   std::printf("frames: %zu timed, after %d warm-up", t.ms.size(), t.warmup);
-  if (t.ms.size() < static_cast<std::size_t>(opt.frames)) {
-    std::printf(" (the video ended before %d)", opt.frames);
+  if (t.loops > 0) std::printf(", starting the video again %d time(s)", t.loops);
+  if (std::cmp_less(t.ms.size(), opt.frames)) {
+    if (opt.loop) {
+      std::printf(" (the video ended before %d and couldn't be restarted)", opt.frames);
+    } else {
+      std::printf(" (the video ended before %d; --loop starts it again)", opt.frames);
+    }
   }
   std::printf("\nread:   p50 %.3f ms, p95 %.3f ms per frame\n", vbb::percentile(t.ms, 50),
               vbb::percentile(t.ms, 95));

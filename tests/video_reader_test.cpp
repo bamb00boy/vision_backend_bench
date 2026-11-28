@@ -49,6 +49,16 @@ TEST(VideoReader, DecodesIntoOneBuffer) {
   EXPECT_EQ(first->data, second->data);
 }
 
+TEST(VideoReader, RewindsToTheFirstFrame) {
+  vbb::VideoReader reader(write_clip(3));
+  for (int i = 0; i < 3; ++i) ASSERT_TRUE(reader.next().has_value());
+  EXPECT_FALSE(reader.next().has_value());
+  ASSERT_TRUE(reader.rewind());
+  const std::optional<cv::Mat> first = reader.next();
+  if (!first) FAIL() << "no frame after rewinding";
+  EXPECT_NEAR(cv::mean(*first)[0], 0.0, 3.0);  // frame 0 is the black one
+}
+
 TEST(VideoReader, ThrowsForAMissingFile) {
   EXPECT_THROW({ vbb::VideoReader reader("no/such/clip.mp4"); }, std::runtime_error);
 }
@@ -66,4 +76,13 @@ TEST(TimeReads, StopsWhenTheVideoEnds) {
   const vbb::ReadTimes times = vbb::time_reads(reader, 3, 100);
   EXPECT_EQ(times.warmup, 3);
   EXPECT_EQ(times.ms.size(), 7u);
+  EXPECT_EQ(times.loops, 0);
+}
+
+TEST(TimeReads, LoopsUntilItHasEnoughFrames) {
+  vbb::VideoReader reader(write_clip(10));
+  const vbb::ReadTimes times = vbb::time_reads(reader, 3, 20, /*loop=*/true);
+  EXPECT_EQ(times.warmup, 3);
+  EXPECT_EQ(times.ms.size(), 20u);
+  EXPECT_EQ(times.loops, 2);  // frames 3-9, then 0-9, then 0-2
 }
