@@ -4,87 +4,283 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
+#include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include "vbb/bounded_queue.hpp"
+#include "vbb/buffer_pool.hpp"
 #include "vbb/preprocess.hpp"
 #include "vbb/timing.hpp"
 
 namespace vbb {
+namespace {
+
+// The model's input size, from its [1, 3, H, W] shape; std::invalid_argument is thrown for any
+// other shape.
+cv::Size input_size(const std::array<std::int64_t, 4>& shape, const char* caller) {
+  if (shape[0] != 1 || shape[1] != 3 || shape[2] <= 0 || shape[3] <= 0) {
+    throw std::invalid_argument(std::string(caller) +
+                                ": a model input of shape [1, 3, H, W] is needed");
+  }
+  return {static_cast<int>(shape[3]), static_cast<int>(shape[2])};
+}
+
+// The next frame is decoded into `frame`, and `timer` is started just before the read that
+// succeeds. With `loop`, the video is rewound when it ends, and neither the failed read nor the
+// rewind is timed. false is returned when no frame is left, or when none is found even after a
+// rewind, so that a video without frames can't be restarted forever.
+bool read_frame(VideoReader& reader, cv::Mat& frame, bool loop, int& loops, Timer& timer) {
+  timer.start();
+  if (reader.read(frame)) return true;
+  if (!loop || !reader.rewind()) return false;
+  ++loops;
+  timer.start();
+  return reader.read(frame);
+}
+
+// The times of one frame.
+struct FrameTimes {
+  double read = 0.0;
+  double letterbox = 0.0;
+  double convert = 0.0;
+  double inference = 0.0;
+  double postprocess = 0.0;
+  double latency = 0.0;
+};
+
+void reserve(RunResult& r, int frames) {
+  // Only an optimisation, so it's capped: a huge --frames isn't refused because of it.
+  const auto n = static_cast<std::size_t>(std::clamp(frames, 0, 65536));
+  for (std::vector<double>* v : {&r.ms.read, &r.ms.letterbox, &r.ms.convert, &r.ms.inference,
+                                 &r.ms.postprocess, &r.ms.latency}) {
+    v->reserve(n);
+  }
+  r.detections.reserve(n);
+}
+
+// A finished frame is counted. A warm-up frame is only counted; when it's the last of the warm-up,
+// the wall clock is started again. A timed frame's times and boxes are kept.
+void record(RunResult& r, const RunOptions& options, const FrameTimes& t,
+            std::vector<Detection>&& dets, Timer& wall) {
+  if (r.warmup < options.warmup) {
+    if (++r.warmup == options.warmup) wall.start();
+    return;
+  }
+  r.ms.read.push_back(t.read);
+  r.ms.letterbox.push_back(t.letterbox);
+  r.ms.convert.push_back(t.convert);
+  r.ms.inference.push_back(t.inference);
+  r.ms.postprocess.push_back(t.postprocess);
+  r.ms.latency.push_back(t.latency);
+  r.detections.push_back(std::move(dets));
+  r.wall_ms = wall.ms();
+}
+
+// One frame on its way through run_threaded().
+struct Item {
+  BufferPool<cv::Mat>::Handle frame;  // the decoded frame
+  cv::Size frame_size;
+  BufferPool<std::vector<float>>::Handle input;  // the model's input
+  Letterbox g;
+  ModelOutput out;
+  Timer since_read;  // started when the frame's read began, for its latency
+  FrameTimes t;
+};
+
+}  // namespace
 
 RunResult run_sequential(VideoReader& reader, Backend& backend, const RunOptions& options,
                          const FrameCallback& on_frame) {
   const std::array<std::int64_t, 4> shape = backend.input_shape();
-  if (shape[0] != 1 || shape[1] != 3 || shape[2] <= 0 || shape[3] <= 0) {
-    throw std::invalid_argument("run_sequential: a model input of shape [1, 3, H, W] is needed");
-  }
-  const cv::Size input(static_cast<int>(shape[3]), static_cast<int>(shape[2]));
+  const cv::Size input = input_size(shape, "run_sequential");
   // The buffers are allocated once and reused for every frame.
   std::vector<float> chw(3 * static_cast<std::size_t>(input.area()));
   const ModelInput model_input{.data = chw.data(), .shape = shape};
+  cv::Mat frame;
   cv::Mat boxed;
 
   RunResult r;
+  reserve(r, options.frames);
   const auto frames = static_cast<std::size_t>(std::max(options.frames, 0));
-  for (std::vector<double>* v : {&r.ms.read, &r.ms.letterbox, &r.ms.convert, &r.ms.inference,
-                                 &r.ms.postprocess, &r.ms.total}) {
-    v->reserve(frames);
-  }
-  r.detections.reserve(frames);
-
   bool first_run = true;
+  Timer wall;
+  wall.start();
   Timer frame_timer;
   Timer stage;
-  while (r.ms.total.size() < frames) {
-    frame_timer.start();
-    std::optional<cv::Mat> frame = reader.next();
-    if (!frame) {
-      // Neither the failed read nor the rewind is timed. When no frame is found even after a
-      // rewind, the run is ended, rather than the video being restarted forever.
-      if (!options.loop || !reader.rewind()) break;
-      ++r.loops;
-      frame_timer.start();
-      frame = reader.next();
-      if (!frame) break;
-    }
-    const double read_ms = frame_timer.ms();
+  while (r.ms.latency.size() < frames) {
+    if (!read_frame(reader, frame, options.loop, r.loops, frame_timer)) break;
+    FrameTimes t;
+    t.read = frame_timer.ms();
 
     stage.start();
-    const Letterbox g = letterbox(*frame, boxed, input);
-    const double letterbox_ms = stage.ms();
+    const Letterbox g = letterbox(frame, boxed, input);
+    t.letterbox = stage.ms();
 
     stage.start();
     to_chw(boxed, chw.data());
-    const double convert_ms = stage.ms();
+    t.convert = stage.ms();
 
     stage.start();
     const ModelOutput out = backend.run(model_input);
-    const double inference_ms = stage.ms();
+    t.inference = stage.ms();
     if (first_run) {
-      r.first_run_ms = inference_ms;
+      r.first_run_ms = t.inference;
       first_run = false;
     }
 
     stage.start();
-    std::vector<Detection> dets = postprocess(out, input, g, frame->size(), options.post);
-    const double postprocess_ms = stage.ms();
-    const double total_ms = frame_timer.ms();
+    std::vector<Detection> dets = postprocess(out, input, g, frame.size(), options.post);
+    t.postprocess = stage.ms();
+    t.latency = frame_timer.ms();
 
-    if (on_frame) on_frame(*frame, dets);
-    if (r.warmup < options.warmup) {
-      ++r.warmup;
-      continue;
-    }
-    r.ms.read.push_back(read_ms);
-    r.ms.letterbox.push_back(letterbox_ms);
-    r.ms.convert.push_back(convert_ms);
-    r.ms.inference.push_back(inference_ms);
-    r.ms.postprocess.push_back(postprocess_ms);
-    r.ms.total.push_back(total_ms);
-    r.detections.push_back(std::move(dets));
+    if (on_frame) on_frame(frame, dets);
+    record(r, options, t, std::move(dets), wall);
   }
+  return r;
+}
+
+RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& options,
+                       const FrameCallback& on_frame) {
+  const std::array<std::int64_t, 4> shape = backend.input_shape();
+  const cv::Size input = input_size(shape, "run_threaded");
+  if (options.queue < 1) {
+    throw std::invalid_argument("run_threaded: queues of at least 1 frame are needed");
+  }
+  const auto capacity = static_cast<std::size_t>(options.queue);
+  const std::int64_t wanted =
+      std::int64_t{std::max(options.warmup, 0)} + std::int64_t{std::max(options.frames, 0)};
+
+  // There are enough buffers for every place a frame can be at once: each of the three queues
+  // full, and one frame in each of the four stages. So the stages are held back by the queues,
+  // never by the pools. A frame buffer is allocated by OpenCV on its first use, so only as many
+  // are allocated as are really in use.
+  BufferPool<cv::Mat> frames(3 * capacity + 4, [] { return cv::Mat(); });
+  const std::size_t floats = 3 * static_cast<std::size_t>(input.area());
+  BufferPool<std::vector<float>> inputs(capacity + 2,
+                                        [floats] { return std::vector<float>(floats); });
+  BoundedQueue<Item> to_prepare(capacity);
+  BoundedQueue<Item> to_infer(capacity);
+  BoundedQueue<Item> to_post(capacity);
+
+  // Every queue and pool is closed, so that every waiting thread is woken and can end.
+  const auto stop_all = [&] {
+    to_prepare.close();
+    to_infer.close();
+    to_post.close();
+    frames.close();
+    inputs.close();
+  };
+  std::mutex error_mutex;
+  std::exception_ptr error;
+  // Called in a catch block: the first exception is kept, to be thrown again once every thread has
+  // been joined, and everything is stopped.
+  const auto fail = [&] {
+    {
+      const std::scoped_lock lock(error_mutex);
+      if (!error) error = std::current_exception();
+    }
+    stop_all();
+  };
+
+  RunResult r;
+  reserve(r, options.frames);
+  int loops = 0;              // written by the reading thread only, and read after it's joined
+  double first_run_ms = 0.0;  // written by the inference thread only, and read after it's joined
+  Timer wall;
+  wall.start();
+  {
+    // In each thread, stop_all() is registered to be called when the thread is asked to stop. A
+    // std::jthread is asked to stop by its destructor, just before it's joined, so even when this
+    // function is left by an exception while the threads are still running, they are woken before
+    // they're joined, and the join can't hang.
+    const std::jthread reading([&](const std::stop_token& stop) {
+      const std::stop_callback wake(stop, stop_all);
+      try {
+        for (std::int64_t i = 0; i < wanted; ++i) {
+          Item item;
+          item.frame = frames.acquire();
+          if (!item.frame) break;
+          if (!read_frame(reader, *item.frame, options.loop, loops, item.since_read)) break;
+          item.t.read = item.since_read.ms();
+          item.frame_size = item.frame->size();
+          if (!to_prepare.push(std::move(item))) break;
+        }
+      } catch (...) {
+        fail();
+      }
+      to_prepare.close();
+    });
+    const std::jthread preparing([&](const std::stop_token& stop) {
+      const std::stop_callback wake(stop, stop_all);
+      try {
+        cv::Mat boxed;  // used by this thread only
+        Timer stage;
+        while (std::optional<Item> item = to_prepare.pop()) {
+          stage.start();
+          item->g = letterbox(*item->frame, boxed, input);
+          item->t.letterbox = stage.ms();
+          // Without a callback, the frame isn't needed again, and its buffer is given back at once.
+          if (!on_frame) item->frame.reset();
+          item->input = inputs.acquire();
+          if (!item->input) break;
+          stage.start();
+          to_chw(boxed, item->input->data());
+          item->t.convert = stage.ms();
+          if (!to_infer.push(std::move(*item))) break;
+        }
+      } catch (...) {
+        fail();
+      }
+      to_infer.close();
+    });
+    const std::jthread inferring([&](const std::stop_token& stop) {
+      const std::stop_callback wake(stop, stop_all);
+      try {
+        bool first = true;
+        Timer stage;
+        while (std::optional<Item> item = to_infer.pop()) {
+          stage.start();
+          item->out = backend.run({.data = item->input->data(), .shape = shape});
+          item->t.inference = stage.ms();
+          item->input.reset();  // given back as soon as the model is done with it
+          if (first) {
+            first_run_ms = item->t.inference;
+            first = false;
+          }
+          if (!to_post.push(std::move(*item))) break;
+        }
+      } catch (...) {
+        fail();
+      }
+      to_post.close();
+    });
+
+    // The post-processing is done on this thread, so that the callback is called on it.
+    try {
+      Timer stage;
+      while (std::optional<Item> item = to_post.pop()) {
+        stage.start();
+        std::vector<Detection> dets =
+            postprocess(item->out, input, item->g, item->frame_size, options.post);
+        item->t.postprocess = stage.ms();
+        item->t.latency = item->since_read.ms();
+        if (on_frame) on_frame(*item->frame, dets);
+        record(r, options, item->t, std::move(dets), wall);
+      }
+    } catch (...) {
+      fail();
+    }
+  }  // the threads are joined here
+  r.loops = loops;
+  r.first_run_ms = first_run_ms;
+  if (error) std::rethrow_exception(error);
   return r;
 }
 

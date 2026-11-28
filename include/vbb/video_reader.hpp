@@ -9,7 +9,7 @@
 
 namespace vbb {
 
-// A video file is read one frame at a time, with every frame decoded into the same buffer.
+// A video file is read one frame at a time, with each frame decoded into a buffer that is reused.
 class VideoReader {
  public:
   // std::runtime_error is thrown if the file doesn't exist or can't be opened as a video.
@@ -18,6 +18,11 @@ class VideoReader {
   // The next frame (8-bit BGR), or nothing once the video has ended. The reader's buffer is
   // shared by the frame, so the frame is only valid until the next call.
   std::optional<cv::Mat> next();
+
+  // The next frame (8-bit BGR) is decoded into `frame`, whose memory is reused when its size and
+  // type are unchanged; false is returned once the video has ended. Unlike next(), the frame
+  // belongs to the caller, so frames can be kept while the following ones are read.
+  bool read(cv::Mat& frame);
 
   // The video is taken back to its first frame; false is returned if that failed.
   bool rewind();

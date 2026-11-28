@@ -94,7 +94,7 @@ std::string to_json(const RunInfo& info, const RunResult& result) {
       {"convert", &result.ms.convert},
       {"inference", &result.ms.inference},
       {"postprocess", &result.ms.postprocess},
-      {"total", &result.ms.total},
+      {"latency", &result.ms.latency},
   }};
 
   std::string j = "{\n";
@@ -111,10 +111,14 @@ std::string to_json(const RunInfo& info, const RunResult& result) {
   j += "]},\n";
   j += R"(  "backend": {"name": )" + json_string(info.backend) + R"(, "threads": )" +
        std::to_string(info.threads) + "},\n";
+  j += R"(  "pipeline": {"mode": )" + json_string(info.pipeline) + R"(, "queue": )" +
+       std::to_string(info.queue) + "},\n";
   j += R"(  "cold_start_ms": {"load": )" + number(info.load_ms) + R"(, "first_run": )" +
        number(result.first_run_ms) + "},\n";
-  j += R"(  "frames": {"timed": )" + std::to_string(result.ms.total.size()) + R"(, "warmup": )" +
+  j += R"(  "frames": {"timed": )" + std::to_string(result.ms.latency.size()) + R"(, "warmup": )" +
        std::to_string(result.warmup) + R"(, "loops": )" + std::to_string(result.loops) + "},\n";
+  j += R"(  "throughput": {"wall_ms": )" + number(result.wall_ms) + R"(, "fps": )" +
+       number(result.fps(), 3) + "},\n";
   j += R"(  "stages_ms": {)";
   j += '\n';
   for (std::size_t i = 0; i < stages.size(); ++i) {

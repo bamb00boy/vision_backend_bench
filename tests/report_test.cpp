@@ -43,6 +43,8 @@ vbb::RunInfo example_info() {
   info.threads = 2;
   info.input_shape = {1, 3, 416, 416};
   info.load_ms = 40.0;
+  info.pipeline = "threaded";
+  info.queue = 4;
   return info;
 }
 
@@ -51,8 +53,9 @@ vbb::RunResult example_result() {
   r.warmup = 30;
   r.loops = 1;
   r.first_run_ms = 25.5;
+  r.wall_ms = 100.0;  // 2 frames in 100 ms: 20 frames per second
   for (std::vector<double>* stage : {&r.ms.read, &r.ms.letterbox, &r.ms.convert, &r.ms.inference,
-                                     &r.ms.postprocess, &r.ms.total}) {
+                                     &r.ms.postprocess, &r.ms.latency}) {
     *stage = {1.0, 2.0};
   }
   r.detections = {{vbb::Detection{.x1 = 0, .y1 = 0, .x2 = 10, .y2 = 10, .score = 0.9f, .cls = 0}},
@@ -89,10 +92,12 @@ TEST(ToJson, HoldsTheSettingsAndEveryStage) {
            R"("video": {"path": "samples/clip.mp4", "width": 1920, "height": 1080, "fps": 30.000)",
            R"("input_shape": [1, 3, 416, 416])",
            R"("backend": {"name": "ort-cpu", "threads": 2})",
+           R"("pipeline": {"mode": "threaded", "queue": 4})",
            R"("cold_start_ms": {"load": 40.0000, "first_run": 25.5000})",
            R"("frames": {"timed": 2, "warmup": 30, "loops": 1})",
+           R"("throughput": {"wall_ms": 100.0000, "fps": 20.000})",
            R"("read": {"p50": 1.0000, "p95": 1.0000, "mean": 1.5000, "min": 1.0000, "max": 2.0000)",
-           R"("total": {)",
+           R"("latency": {)",
            R"("per_frame": [1.0000, 2.0000])",
            R"("detections_per_frame": [1, 0])",
        }) {

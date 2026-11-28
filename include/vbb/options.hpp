@@ -16,6 +16,8 @@ struct Options {
   int warmup = 30;                  // --warmup: number of frames run first, unmeasured
   std::filesystem::path json;       // --json: file the measurements are written to
   std::filesystem::path draw;       // --draw: file the video with boxes drawn on is written to
+  int queue = 4;                    // --queue: frames held by each queue of the threaded pipeline
+  bool sequential = false;          // --sequential: the stages are run one after another
   bool dry_run = false;             // --dry-run: the video is only read, with each frame timed
   bool loop = false;                // --loop: the video is restarted when it ends
   bool help = false;                // --help

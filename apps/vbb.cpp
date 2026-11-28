@@ -119,10 +119,18 @@ int model_run(const vbb::Options& opt) {
     };
   }
 
-  const vbb::RunResult r = vbb::run_sequential(
-      reader, *backend, {.warmup = opt.warmup, .frames = opt.frames, .loop = opt.loop}, draw);
+  const vbb::RunOptions run_options{
+      .warmup = opt.warmup, .frames = opt.frames, .loop = opt.loop, .queue = opt.queue};
+  if (opt.sequential) {
+    std::printf("run:    sequential: each frame is taken through every stage before the next\n");
+  } else {
+    std::printf("run:    threaded: each stage on a thread of its own, %d frame(s) per queue\n",
+                opt.queue);
+  }
+  const vbb::RunResult r = opt.sequential ? vbb::run_sequential(reader, *backend, run_options, draw)
+                                          : vbb::run_threaded(reader, *backend, run_options, draw);
   writer.release();
-  if (r.ms.total.empty()) {
+  if (r.ms.latency.empty()) {
     std::fprintf(stderr, "vbb: no frames were left to be timed after %d warm-up frames\n",
                  r.warmup);
     return 1;
@@ -130,23 +138,27 @@ int model_run(const vbb::Options& opt) {
 
   std::printf("load:   %.1f ms for the model, %.1f ms for its first run\n", load_ms,
               r.first_run_ms);
-  print_frames(opt, r.ms.total.size(), r.warmup, r.loops);
+  print_frames(opt, r.ms.latency.size(), r.warmup, r.loops);
   std::printf("\n%-12s %8s %8s %8s\n", "stage", "p50 ms", "p95 ms", "mean ms");
   print_stage("read", r.ms.read);
   print_stage("letterbox", r.ms.letterbox);
   print_stage("convert", r.ms.convert);
   print_stage("inference", r.ms.inference);
   print_stage("postprocess", r.ms.postprocess);
-  print_stage("total", r.ms.total);
+  print_stage("latency", r.ms.latency);
+  if (!opt.sequential) {
+    std::printf(
+        "(the latency is counted from the start of a frame's read to its boxes, so the\n"
+        " time spent waiting in the queues is included)\n");
+  }
 
-  const double mean_total = vbb::summarize(r.ms.total).mean;
   const double boxes = std::accumulate(r.detections.begin(), r.detections.end(), 0.0,
                                        [](double sum, const std::vector<vbb::Detection>& d) {
                                          return sum + static_cast<double>(d.size());
                                        }) /
                        static_cast<double>(r.detections.size());
-  std::printf("\nspeed:  %.1f frames per second, from the mean total; %.1f boxes per frame\n",
-              mean_total > 0.0 ? 1000.0 / mean_total : 0.0, boxes);
+  std::printf("\nspeed:  %.1f frames per second, by the wall clock; %.1f boxes per frame\n",
+              r.fps(), boxes);
 
   if (!opt.json.empty()) {
     vbb::RunInfo info;
@@ -161,6 +173,8 @@ int model_run(const vbb::Options& opt) {
     info.threads = opt.threads;
     info.input_shape = shape;
     info.load_ms = load_ms;
+    info.pipeline = opt.sequential ? "sequential" : "threaded";
+    info.queue = opt.sequential ? 0 : opt.queue;
     vbb::write_json(opt.json, info, r);
     std::printf("json:   %s\n", opt.json.c_str());
   }

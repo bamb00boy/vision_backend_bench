@@ -17,6 +17,7 @@ struct RunOptions {
   int warmup = 30;    // frames run first through every stage, untimed
   int frames = 600;   // frames timed after the warm-up
   bool loop = false;  // the video is restarted from its first frame when it ends
+  int queue = 4;      // run_threaded() only: the number of frames held by each queue
   PostprocessOptions post;
 };
 
@@ -27,7 +28,9 @@ struct StageTimes {
   std::vector<double> convert;      // to_chw()
   std::vector<double> inference;    // Backend::run()
   std::vector<double> postprocess;  // the decoding of the output, NMS and the mapping back
-  std::vector<double> total;        // all five, from the start of the read to the boxes
+  // From the start of the frame's read to its boxes. In run_threaded(), the time spent waiting in
+  // the queues between stages is included.
+  std::vector<double> latency;
 };
 
 // What was measured and found in a run.
@@ -35,19 +38,38 @@ struct RunResult {
   int warmup = 0;             // frames run before the timing started
   int loops = 0;              // times the video was started again from its first frame
   double first_run_ms = 0.0;  // the first inference, which is part of the cold start
+  // The wall-clock time in which the timed frames were finished: from the boxes of the last
+  // warm-up frame (or from the start, without a warm-up) to the boxes of the last timed frame.
+  double wall_ms = 0.0;
   StageTimes ms;
   std::vector<std::vector<Detection>> detections;  // the boxes of each timed frame
+
+  // Timed frames finished per second, by the wall clock: the throughput.
+  [[nodiscard]] double fps() const {
+    return wall_ms > 0.0 ? 1000.0 * static_cast<double>(ms.latency.size()) / wall_ms : 0.0;
+  }
 };
 
 // Called for every frame, warm-up frames included, once its boxes are known, for example so that
-// they are drawn onto it. The time it takes isn't counted.
+// they are drawn onto it. It's called on the thread by which the run was started, in the frames'
+// order, and the time it takes isn't counted in any stage.
 using FrameCallback = std::function<void(cv::Mat& frame, std::span<const Detection> boxes)>;
 
-// The frames of `reader` are taken through the stages one after another: read, letterbox, convert,
-// inference and postprocess. A model with an input of shape [1, 3, H, W] must be loaded in
-// `backend`. The run stops when `options.frames` frames are timed, or when the video ends without
-// `options.loop`.
+// The frames of `reader` are taken through the stages one after another, on the calling thread:
+// read, letterbox, convert, inference and postprocess. A model with an input of shape
+// [1, 3, H, W] must be loaded in `backend`. The run stops when `options.frames` frames are timed,
+// or when the video ends without `options.loop`.
 RunResult run_sequential(VideoReader& reader, Backend& backend, const RunOptions& options,
                          const FrameCallback& on_frame = {});
+
+// The same stages, each on a thread of its own, so that different frames are worked on at the same
+// time: the video is read on one thread, frames are prepared on a second, the model is run on a
+// third (the only one by which `backend` is used), and the post-processing is done on the calling
+// thread. The stages are linked by queues of `options.queue` frames, and the buffers are taken
+// from pools made at the start, so nothing is allocated per frame except the model's output. The
+// same boxes are found as by run_sequential(), in the same order. When an exception is thrown in
+// any stage, every thread is stopped, and the exception is thrown again here.
+RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& options,
+                       const FrameCallback& on_frame = {});
 
 }  // namespace vbb

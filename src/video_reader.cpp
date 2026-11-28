@@ -20,10 +20,14 @@ VideoReader::VideoReader(const std::filesystem::path& path) : path_(path.string(
 }
 
 std::optional<cv::Mat> VideoReader::next() {
-  // The frame is decoded by read() into frame_'s existing memory whenever its size and type are
-  // unchanged.
-  if (!cap_.read(frame_) || frame_.empty()) return std::nullopt;
+  if (!read(frame_)) return std::nullopt;
   return frame_;
+}
+
+bool VideoReader::read(cv::Mat& frame) {
+  // The frame is decoded by OpenCV into the existing memory whenever its size and type are
+  // unchanged.
+  return cap_.read(frame) && !frame.empty();
 }
 
 bool VideoReader::rewind() {

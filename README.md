@@ -28,32 +28,57 @@ is listed in `deps/MANIFEST.txt`. All of it is removed with `rm -rf deps build .
 ./build/release/apps/vbb --help
 ```
 
-Every frame is taken through the whole pipeline, one stage after another, and each stage is
-timed. 30 warm-up frames are run first, then 600 are timed. Only 594 frames are contained in the
-test clip, so with `--loop` it is restarted from the beginning when it ends. On an Apple M1 Pro:
+Every frame is read, letterboxed, converted, run through the model and post-processed, and each
+of these stages is timed. By default, each stage is run on a thread of its own, so that different
+frames are worked on at the same time, and the stages are linked by queues of 4 frames. 30
+warm-up frames are run first, then 600 are timed. Only 594 frames are contained in the test clip,
+so with `--loop` it is restarted from the beginning when it ends. On an Apple M1 Pro:
 
 ```
 video:  samples/clip_1080p.mp4 (1920x1080, 30.00 fps, decoded by AVFOUNDATION)
 model:  models/yolox_nano.onnx (input 1x3x416x416), run by ort-cpu with 2 thread(s)
-load:   158.4 ms for the model, 25.6 ms for its first run
+run:    threaded: each stage on a thread of its own, 4 frame(s) per queue
+load:   154.7 ms for the model, 27.9 ms for its first run
 frames: 600 timed, after 30 warm-up, with the video restarted 1 time(s)
 
 stage          p50 ms   p95 ms  mean ms
-read            0.542    0.919    0.629
-letterbox       0.395    0.474    0.451
-convert         0.057    0.069    0.062
-inference      16.821   21.573   18.325
-postprocess     0.051    0.079    0.054
-total          17.914   23.105   19.522
+read            0.648    1.082    0.762
+letterbox       0.472    0.520    0.485
+convert         0.068    0.085    0.069
+inference      16.736   17.731   16.799
+postprocess     0.054    0.084    0.057
+latency       184.660  190.071  184.830
+(the latency is counted from the start of a frame's read to its boxes, so the
+ time spent waiting in the queues is included)
 
-speed:  51.2 frames per second, from the mean total; 12.1 boxes per frame
+speed:  59.5 frames per second, by the wall clock; 12.1 boxes per frame
 ```
 
+With `--sequential`, each frame is instead taken through every stage before the next one is read.
+These runs were made one after another on the M1 Pro, with 2 threads for ONNX Runtime:
+
+| Pipeline | Throughput | Latency (p50) |
+|---|---:|---:|
+| sequential | 55.9 fps | 17.8 ms |
+| threaded, queues of 4 frames (the default) | 59.5 fps | 184.7 ms |
+| threaded, queues of 1 frame (`--queue 1`) | 59.4 fps | 84.0 ms |
+
+The same boxes are found by both pipelines. The throughput of the threaded one is set by its
+slowest stage, the model: at 16.8 ms per frame, no more than 59.5 frames per second can be
+finished, and that rate is reached, because the other stages are hidden behind the model. Its
+latency is higher because the video is read as fast as it can be decoded, so the queues ahead of
+the model are kept full, and each frame waits behind those already queued. With smaller queues,
+the latency is lowered and the throughput is unchanged.
+
 - With `--threads N`, the number of CPU threads given to ONNX Runtime is set (2 by default). On
-  the M1 Pro, inference was fastest with 6, one per performance core (9.7 ms at the p50). With 8,
-  it was slowed to 13.2 ms: the work was also given to the two slower efficiency cores, and each
-  step was held up by them.
-- With `--json FILE`, every frame's times, and their summary, are written to FILE.
+  the M1 Pro, with its 6 performance cores, inference was fastest with 5 or 6 threads (about
+  10.5 ms), and about 90 frames per second were reached by the threaded pipeline. With 8 threads,
+  inference was slowed to 13.2 ms: the work was also given to the two slower efficiency cores, and
+  each step was held up by them. These are single runs, between which differences of up to 10%
+  were seen.
+- With `--queue N`, the number of frames held by each queue is set.
+- With `--json FILE`, the settings, every frame's times and their summary, and the throughput are
+  written to FILE.
 - With `--draw FILE`, a copy of the video is written with the boxes drawn on. The encoding isn't
   timed, but the reading is slowed by it, so it's best left off when the times are wanted.
 - With `--dry-run`, only the reading of the video is timed, and no model is needed.

@@ -33,6 +33,8 @@ struct RunInfo {
   int threads = 0;
   std::array<std::int64_t, 4> input_shape{};
   double load_ms = 0.0;
+  std::string pipeline;  // "threaded" or "sequential"
+  int queue = 0;         // the capacity of each queue, for the threaded pipeline
 };
 
 // `text` as a JSON string, with its quotes, and with quotes, backslashes and control characters

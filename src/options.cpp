@@ -75,6 +75,10 @@ Options parse_options(std::span<const std::string_view> args) {
       o.json = value();
     } else if (name == "--draw") {
       o.draw = value();
+    } else if (name == "--queue") {
+      o.queue = parse_int(name, value(), 1);
+    } else if (name == "--sequential") {
+      flag(o.sequential);
     } else if (name == "--dry-run") {
       flag(o.dry_run);
     } else if (name == "--loop") {
@@ -99,7 +103,7 @@ Options parse_options(std::span<const std::string_view> args) {
 
 std::string_view usage() {
   return "usage: vbb --video FILE --model FILE [--backend NAME] [--threads N] [--frames N]\n"
-         "           [--warmup N] [--loop] [--json FILE] [--draw FILE]\n"
+         "           [--warmup N] [--loop] [--queue N | --sequential] [--json FILE] [--draw FILE]\n"
          "       vbb --video FILE --dry-run [--frames N] [--warmup N] [--loop]\n"
          "       vbb --version | --help\n"
          "\n"
@@ -110,6 +114,9 @@ std::string_view usage() {
          "  --frames N      number of frames to be timed (default 600)\n"
          "  --warmup N      number of frames run first, untimed (default 30)\n"
          "  --loop          the video is restarted from its first frame when it ends\n"
+         "  --queue N       number of frames held between two stages (default 4)\n"
+         "  --sequential    the stages are run one after another, on one thread, instead of each\n"
+         "                  on a thread of its own\n"
          "  --json FILE     the measurements are written to FILE as JSON\n"
          "  --draw FILE     a copy of the video is written to FILE, with the boxes drawn on\n"
          "  --dry-run       the video is only read, with each frame timed; no model is needed\n";

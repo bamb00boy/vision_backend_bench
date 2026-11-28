@@ -1,5 +1,6 @@
 #include "vbb/video_reader.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -48,6 +49,24 @@ TEST(VideoReader, DecodesIntoOneBuffer) {
   const std::optional<cv::Mat> second = reader.next();
   if (!first || !second) FAIL() << "fewer than 2 frames were found in the clip";
   EXPECT_EQ(first->data, second->data);
+}
+
+TEST(VideoReader, ReadsIntoBuffersThatTheCallerKeeps) {
+  vbb::VideoReader reader(write_clip(3));
+  cv::Mat first;
+  cv::Mat second;
+  ASSERT_TRUE(reader.read(first));
+  ASSERT_TRUE(reader.read(second));
+  // Each frame is in a buffer of its own, so the first is intact after the second was read.
+  EXPECT_NE(first.data, second.data);
+  EXPECT_NEAR(cv::mean(first)[0], 0.0, 3.0);
+  EXPECT_NEAR(cv::mean(second)[0], 20.0, 3.0);
+  // A buffer that is read into again is reused.
+  const std::uint8_t* memory = first.data;
+  ASSERT_TRUE(reader.read(first));
+  EXPECT_EQ(first.data, memory);
+  EXPECT_NEAR(cv::mean(first)[0], 40.0, 3.0);
+  EXPECT_FALSE(reader.read(first));  // the end of the clip
 }
 
 TEST(VideoReader, RewindsToTheFirstFrame) {
