@@ -45,7 +45,7 @@ TEST(BoundedQueue, MakesPushWaitWhileFull) {
   ASSERT_TRUE(q.push(1));
   ASSERT_TRUE(q.push(2));
   std::atomic<bool> pushed{false};
-  std::jthread producer([&] {
+  std::thread producer([&] {
     (void)q.push(3);
     pushed = true;
   });
@@ -62,7 +62,7 @@ TEST(BoundedQueue, MakesPushWaitWhileFull) {
 TEST(BoundedQueue, WakesAWaitingPopWhenClosed) {
   vbb::BoundedQueue<int> q(1);
   std::optional<int> got = 0;
-  std::jthread consumer([&] { got = q.pop(); });
+  std::thread consumer([&] { got = q.pop(); });
   // By now pop() is most likely waiting, but the test is correct either way.
   std::this_thread::sleep_for(20ms);
   q.close();
@@ -74,7 +74,7 @@ TEST(BoundedQueue, WakesAWaitingPushWhenClosed) {
   vbb::BoundedQueue<int> q(1);
   ASSERT_TRUE(q.push(1));
   bool accepted = true;
-  std::jthread producer([&] { accepted = q.push(2); });
+  std::thread producer([&] { accepted = q.push(2); });
   std::this_thread::sleep_for(20ms);
   q.close();
   producer.join();
@@ -89,25 +89,23 @@ TEST(BoundedQueue, PassesEveryItemOnceBetweenManyThreads) {
   constexpr int kEach = 1000;
   vbb::BoundedQueue<int> q(8);
   std::vector<std::vector<int>> received(4);
-  {
-    std::vector<std::jthread> consumers;
-    consumers.reserve(received.size());
-    for (std::vector<int>& mine : received) {
-      consumers.emplace_back([&q, &mine] {
-        while (const std::optional<int> v = q.pop()) mine.push_back(*v);
-      });
-    }
-    {
-      std::vector<std::jthread> producers;
-      producers.reserve(kProducers);
-      for (int p = 0; p < kProducers; ++p) {
-        producers.emplace_back([&q, p] {
-          for (int i = 0; i < kEach; ++i) (void)q.push(p * kEach + i);
-        });
-      }
-    }  // the producers are joined here
-    q.close();
-  }  // and the consumers here
+  std::vector<std::thread> consumers;
+  consumers.reserve(received.size());
+  for (std::vector<int>& mine : received) {
+    consumers.emplace_back([&q, &mine] {
+      while (const std::optional<int> v = q.pop()) mine.push_back(*v);
+    });
+  }
+  std::vector<std::thread> producers;
+  producers.reserve(kProducers);
+  for (int p = 0; p < kProducers; ++p) {
+    producers.emplace_back([&q, p] {
+      for (int i = 0; i < kEach; ++i) (void)q.push(p * kEach + i);
+    });
+  }
+  for (std::thread& t : producers) t.join();
+  q.close();  // everything has been pushed, so the queue is closed and the consumers can finish
+  for (std::thread& t : consumers) t.join();
 
   std::vector<int> all;
   for (const std::vector<int>& mine : received) {

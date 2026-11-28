@@ -5,10 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
-#include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
@@ -82,6 +82,39 @@ void record(RunResult& r, const RunOptions& options, const FrameTimes& t,
   r.detections.push_back(std::move(dets));
   r.wall_ms = wall.ms();
 }
+
+// The threads of a run. When the group is destroyed, on every way out of run_threaded(),
+// exceptions included, `stop` is called first, so that no thread is left waiting on a queue or a
+// pool, and then every thread is joined: a join can't hang, and no thread is left unjoined.
+// (std::jthread, which joins by itself, isn't used: in the libc++ of Xcode 16 it's still marked as
+// experimental, and it isn't available without an extra flag.)
+class ThreadGroup {
+ public:
+  explicit ThreadGroup(std::function<void()> stop) : stop_(std::move(stop)) { threads_.reserve(3); }
+  ThreadGroup(const ThreadGroup&) = delete;
+  ThreadGroup& operator=(const ThreadGroup&) = delete;
+  // No exception may leave a destructor. Closing the queues and joining the threads can only fail
+  // if the program's invariants are already broken (a mutex that can't be locked, a thread that
+  // can't be joined), and then nothing sensible can be done, so the program is ended explicitly,
+  // as it would be by std::jthread's destructor in the same case.
+  ~ThreadGroup() {
+    try {
+      stop_();
+      for (std::thread& t : threads_) t.join();
+    } catch (...) {
+      std::terminate();
+    }
+  }
+
+  template <class F>
+  void start(F&& body) {
+    threads_.emplace_back(std::forward<F>(body));
+  }
+
+ private:
+  std::function<void()> stop_;
+  std::vector<std::thread> threads_;
+};
 
 // One frame on its way through run_threaded().
 struct Item {
@@ -196,12 +229,10 @@ RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& 
   Timer wall;
   wall.start();
   {
-    // In each thread, stop_all() is registered to be called when the thread is asked to stop. A
-    // std::jthread is asked to stop by its destructor, just before it's joined, so even when this
-    // function is left by an exception while the threads are still running, they are woken before
-    // they're joined, and the join can't hang.
-    const std::jthread reading([&](const std::stop_token& stop) {
-      const std::stop_callback wake(stop, stop_all);
+    // Even when this block is left by an exception while the threads are still running, they are
+    // woken by stop_all() before they're joined, by the group's destructor.
+    ThreadGroup threads(stop_all);
+    threads.start([&] {
       try {
         for (std::int64_t i = 0; i < wanted; ++i) {
           Item item;
@@ -217,8 +248,7 @@ RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& 
       }
       to_prepare.close();
     });
-    const std::jthread preparing([&](const std::stop_token& stop) {
-      const std::stop_callback wake(stop, stop_all);
+    threads.start([&] {
       try {
         cv::Mat boxed;  // used by this thread only
         Timer stage;
@@ -240,8 +270,7 @@ RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& 
       }
       to_infer.close();
     });
-    const std::jthread inferring([&](const std::stop_token& stop) {
-      const std::stop_callback wake(stop, stop_all);
+    threads.start([&] {
       try {
         bool first = true;
         Timer stage;
@@ -277,7 +306,7 @@ RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& 
     } catch (...) {
       fail();
     }
-  }  // the threads are joined here
+  }  // everything is stopped (a no-op after a normal end), and the threads are joined
   r.loops = loops;
   r.first_run_ms = first_run_ms;
   if (error) std::rethrow_exception(error);

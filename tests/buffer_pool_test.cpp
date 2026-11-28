@@ -41,7 +41,7 @@ TEST(BufferPool, MakesAcquireWaitUntilABufferIsGivenBack) {
   vbb::BufferPool<int> pool(1, [] { return 0; });
   auto held = pool.acquire();
   std::atomic<bool> acquired{false};
-  std::jthread waiter([&] { acquired = pool.acquire() != nullptr; });
+  std::thread waiter([&] { acquired = pool.acquire() != nullptr; });
   // The waiter has to wait. Had it not, it would have finished well within this time.
   std::this_thread::sleep_for(50ms);
   EXPECT_FALSE(acquired);
@@ -54,7 +54,7 @@ TEST(BufferPool, WakesAWaitingAcquireWhenClosed) {
   vbb::BufferPool<int> pool(1, [] { return 0; });
   const auto held = pool.acquire();
   bool got_one = true;
-  std::jthread waiter([&] { got_one = pool.acquire() != nullptr; });
+  std::thread waiter([&] { got_one = pool.acquire() != nullptr; });
   // By now acquire() is most likely waiting, but the test is correct either way.
   std::this_thread::sleep_for(20ms);
   pool.close();
