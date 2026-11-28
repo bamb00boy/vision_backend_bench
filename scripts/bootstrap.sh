@@ -305,7 +305,8 @@ install_opencv() {
     -DWITH_PROTOBUF=OFF -DWITH_FLATBUFFERS=OFF -DWITH_VTK=OFF -DWITH_GTK=OFF
     -DWITH_GSTREAMER=OFF -DWITH_V4L=OFF -DWITH_OBSENSOR=OFF -DWITH_VA=OFF -DWITH_VA_INTEL=OFF
     # Don't search prefixes derived from PATH (Anaconda, Homebrew), $CMAKE_PREFIX_PATH or
-    # CMake's package registry.
+    # CMake's package registry. That also stops CMake finding a compiler by itself, so each
+    # platform below names one.
     -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF
     -DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF
     -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
@@ -320,7 +321,14 @@ install_opencv() {
       )
       ;;
     linux-*)
-      flags+=(-DWITH_FFMPEG=ON) # FFmpeg development packages from the system (see the top)
+      local cc cxx # $CC and $CXX if set, else whatever cc and c++ are on PATH
+      cc="$(command -v "${CC:-cc}" || true)"
+      cxx="$(command -v "${CXX:-c++}" || true)"
+      if [ -z "$cc" ] || [ -z "$cxx" ]; then die "no C/C++ compiler found: install build-essential"; fi
+      flags+=(
+        "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx"
+        -DWITH_FFMPEG=ON # FFmpeg development packages from the system (see the top)
+      )
       if ! pkg-config --exists libavcodec libavformat libswscale 2>/dev/null; then
         warn "FFmpeg development packages not found, so OpenCV won't read .mp4 files."
         warn "Install them (see the top of this script), then rm -rf deps/opencv and re-run."

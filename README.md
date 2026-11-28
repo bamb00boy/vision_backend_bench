@@ -1,8 +1,6 @@
 # vision_backend_bench
 
-<!-- CI badge: replace OWNER/REPO once the repository is on GitHub.
-[![ci](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
--->
+[![ci](https://github.com/bamb00boy/vision_backend_bench/actions/workflows/ci.yml/badge.svg)](https://github.com/bamb00boy/vision_backend_bench/actions/workflows/ci.yml)
 
 A C++20 program that reads a video, runs an object detector on every frame, and records how long
 each stage takes and how much energy it uses, on interchangeable backends (ONNX Runtime, Core ML,
