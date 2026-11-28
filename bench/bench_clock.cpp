@@ -1,5 +1,5 @@
-// How long one reading of std::chrono::steady_clock takes. Every timing vbb reports includes
-// this cost, so it is the floor under all the per-stage latencies.
+// The time taken by one reading of std::chrono::steady_clock. This cost is included in every
+// timing reported by vbb, so it is the floor under all the per-stage latencies.
 #include <chrono>
 
 #include <benchmark/benchmark.h>

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Download the test video into samples/ (which git ignores: videos are never committed).
+# The test video is downloaded into samples/, which is ignored by git: videos are never committed.
 #
 #   ./scripts/get_samples.sh
 #
 # samples/clip_1080p.mp4 is "Crowds of people cross a street junction" from Mixkit,
 # https://mixkit.co/free-stock-video/crowds-of-people-cross-a-street-junction-4401/
-# used under the Mixkit Stock Video Free License (https://mixkit.co/license/#videoFree), which
-# allows downloading, copying and distributing it without attribution. It is 1920x1080, 30 fps,
-# H.264, 594 frames (19.8 s): run vbb with --loop to time more frames than that.
+# used under the Mixkit Stock Video Free License (https://mixkit.co/license/#videoFree), by which
+# downloading, copying and distributing it are allowed without attribution. It is 1920x1080,
+# 30 fps, H.264, 594 frames (19.8 s): more frames than that are timed when vbb is run with --loop.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,7 +33,7 @@ echo "==> downloading $URL"
 actual="$(sha256_of "$FILE.part")"
 if [ "$actual" != "$SHA256" ]; then
   rm -f "$FILE.part"
-  echo "get_samples: checksum mismatch for $URL: expected $SHA256, got $actual" >&2
+  echo "get_samples: checksum mismatch for $URL: $SHA256 was expected, $actual was found" >&2
   exit 1
 fi
 mv "$FILE.part" "$FILE"

@@ -1,6 +1,7 @@
-# Everything scripts/bootstrap.sh installs: tools, SDKs, Python, caches. Delete it to uninstall.
+# Everything installed by scripts/bootstrap.sh: tools, SDKs, Python, caches. All of it is
+# removed by deleting deps/.
 deps/
-# Build trees, one per preset. FetchContent downloads GoogleTest and Benchmark into them.
+# Build trees, one per preset. GoogleTest and Benchmark are downloaded into them by FetchContent.
 build/
 # Python environment for scripts/ and python/
 .venv/

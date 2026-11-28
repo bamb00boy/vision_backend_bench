@@ -15,7 +15,7 @@ vbb::Options parse(std::initializer_list<std::string_view> args) {
   return vbb::parse_options(list);
 }
 
-// The message parse_options throws for these arguments, or "" if it doesn't throw.
+// The message thrown by parse_options for these arguments, or "" if nothing is thrown.
 std::string error_for(std::initializer_list<std::string_view> args) {
   try {
     parse(args);
@@ -70,18 +70,20 @@ TEST(Options, RejectBadArgumentsByName) {
                                std::string_view expected) {
     const std::string message = error_for(args);
     EXPECT_NE(message.find(expected), std::string::npos)
-        << "expected an error mentioning '" << expected << "', got '" << message << "'";
+        << "an error mentioning '" << expected << "' was expected, but '" << message
+        << "' was received";
   };
   expect_error({"--video", "v.mp4", "--dry-run", "--fast"}, "unknown option '--fast'");
-  expect_error({"--video"}, "--video needs a value");
-  expect_error({"--video", "--dry-run"}, "--video needs a value");
-  expect_error({"--video=", "--dry-run"}, "--video needs a value");
-  expect_error({"--video", "v.mp4", "--dry-run", "--frames", "0"}, "--frames needs a whole number");
+  expect_error({"--video"}, "no value was given for --video");
+  expect_error({"--video", "--dry-run"}, "no value was given for --video");
+  expect_error({"--video=", "--dry-run"}, "no value was given for --video");
+  expect_error({"--video", "v.mp4", "--dry-run", "--frames", "0"},
+               "a whole number of at least 1 is required for --frames");
   expect_error({"--video", "v.mp4", "--dry-run", "--frames", "12x"}, "not '12x'");
   expect_error({"--video", "v.mp4", "--dry-run", "--warmup", "-1"},
-               "--warmup needs a whole number");
-  expect_error({"--video", "v.mp4", "--dry-run=yes"}, "--dry-run doesn't take a value");
-  expect_error({"--video", "v.mp4", "--dry-run", "--loop=1"}, "--loop doesn't take a value");
+               "a whole number of at least 0 is required for --warmup");
+  expect_error({"--video", "v.mp4", "--dry-run=yes"}, "a value isn't accepted by --dry-run");
+  expect_error({"--video", "v.mp4", "--dry-run", "--loop=1"}, "a value isn't accepted by --loop");
   expect_error({"--video", "v.mp4", "--dry-run", "extra"}, "unexpected argument 'extra'");
   expect_error({"--dry-run"}, "--video is required");
   expect_error({"--video", "v.mp4"}, "--model is required");

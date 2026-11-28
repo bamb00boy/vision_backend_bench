@@ -12,7 +12,7 @@ struct Detection {
   int cls;
 };
 
-// The model's input tensor, NCHW float32. It points into a buffer that something else owns.
+// The model's input tensor, NCHW float32. It points into a buffer that is owned elsewhere.
 struct ModelInput {
   const float* data = nullptr;
   std::array<std::int64_t, 4> shape{};
@@ -21,7 +21,7 @@ struct ModelInput {
   }
 };
 
-// The model's output tensor, which owns its data.
+// The model's output tensor. Its data is owned by the tensor itself.
 struct ModelOutput {
   std::vector<float> data;
   std::vector<std::int64_t> shape;

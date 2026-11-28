@@ -6,7 +6,7 @@
 
 namespace vbb {
 
-// Measures elapsed time with steady_clock, which never jumps when the system clock is adjusted.
+// Elapsed time is measured with steady_clock, which isn't moved when the system clock is adjusted.
 class Timer {
  public:
   void start() { t0_ = std::chrono::steady_clock::now(); }
@@ -21,8 +21,8 @@ class Timer {
 };
 
 // The value at position floor(p / 100 * (n - 1)) of the sorted values, so p = 50 is the median
-// and p = 95 the value 95% of the others don't exceed. p is clamped to [0, 100]; no values give 0.
-// Takes a copy because std::nth_element reorders it.
+// and p = 95 the value not exceeded by 95% of the others. p is clamped to [0, 100], and 0 is
+// returned for no values. A copy is taken because the values are reordered by std::nth_element.
 inline double percentile(std::vector<double> v, double p) {
   if (v.empty()) return 0.0;
   p = std::clamp(p, 0.0, 100.0);

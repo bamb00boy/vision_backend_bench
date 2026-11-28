@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 
-# macOS: name the SDK, which CMake 4 otherwise leaves to the compiler driver, so that
-# compile_commands.json carries -isysroot and the in-repo clang-tidy finds the system headers.
-# And take Apple's install_name_tool, not one that Anaconda or Homebrew put earlier on PATH.
+# macOS: the SDK is named here (CMake 4 otherwise leaves it to the compiler driver), so that
+# -isysroot is written to compile_commands.json and the system headers are found by the in-repo
+# clang-tidy. Apple's install_name_tool is named too, so that one put earlier on PATH by Anaconda
+# or Homebrew isn't picked up.
 if(CMAKE_HOST_APPLE)
   set(CMAKE_OSX_SYSROOT macosx CACHE STRING "macOS SDK")
   set(CMAKE_INSTALL_NAME_TOOL /usr/bin/install_name_tool CACHE FILEPATH "Apple's install_name_tool")
@@ -10,10 +11,10 @@ endif()
 
 project(vision_backend_bench VERSION 0.1 LANGUAGES CXX)
 
-option(VBB_APPLE  "Build the Apple layer (Core ML, MPSGraph, Metal)" ${APPLE})
-option(VBB_TESTS  "Build tests" ON)
-option(VBB_BENCH  "Build microbenchmarks" ON)
-option(VBB_PYTHON "Build Python bindings" OFF)
+option(VBB_APPLE  "Apple layer (Core ML, MPSGraph, Metal) included in the build" ${APPLE})
+option(VBB_TESTS  "Tests included in the build" ON)
+option(VBB_BENCH  "Microbenchmarks included in the build" ON)
+option(VBB_PYTHON "Python bindings included in the build" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,20 +24,23 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 
 if(VBB_APPLE)
   if(NOT APPLE)
-    message(FATAL_ERROR "VBB_APPLE=ON needs macOS")
+    message(FATAL_ERROR "macOS is required for VBB_APPLE=ON")
   endif()
   enable_language(OBJCXX)
 endif()
 
-# OpenCV and ONNX Runtime come only from deps/, which scripts/bootstrap.sh fills, never from
-# Homebrew, conda or the system. To use other copies, set OpenCV_DIR or ONNXRuntime_ROOT.
-set(VBB_DEPS_DIR "${PROJECT_SOURCE_DIR}/deps" CACHE PATH "Where scripts/bootstrap.sh installs")
+# OpenCV and ONNX Runtime are taken only from deps/, which is filled by scripts/bootstrap.sh,
+# never from Homebrew, conda or the system. Other copies can be used by setting OpenCV_DIR or
+# ONNXRuntime_ROOT.
+set(VBB_DEPS_DIR "${PROJECT_SOURCE_DIR}/deps" CACHE PATH
+  "Folder the dependencies are installed into by scripts/bootstrap.sh")
 set(ONNXRuntime_ROOT "${VBB_DEPS_DIR}/onnxruntime" CACHE PATH "ONNX Runtime C/C++ SDK")
 find_package(OpenCV QUIET COMPONENTS core imgproc videoio
   PATHS "${VBB_DEPS_DIR}/opencv" NO_DEFAULT_PATH)
 find_package(ONNXRuntime QUIET)             # cmake/FindONNXRuntime.cmake
 if(NOT OpenCV_FOUND OR NOT ONNXRuntime_FOUND)
-  message(FATAL_ERROR "OpenCV or ONNX Runtime not found in ${VBB_DEPS_DIR}: run ./scripts/bootstrap.sh")
+  message(FATAL_ERROR
+    "OpenCV or ONNX Runtime wasn't found in ${VBB_DEPS_DIR}; both are installed by ./scripts/bootstrap.sh")
 endif()
 message(STATUS "OpenCV ${OpenCV_VERSION}: ${OpenCV_DIR}")
 message(STATUS "ONNX Runtime ${ONNXRuntime_VERSION}: ${ONNXRuntime_LIBRARY}")
@@ -45,7 +49,8 @@ include(FetchContent)
 add_subdirectory(src)
 add_subdirectory(apps)
 
-# FetchContent downloads into the build tree (build/<preset>/_deps), checked against the hash.
+# These are downloaded by FetchContent into the build tree (build/<preset>/_deps) and checked
+# against the hash.
 if(VBB_TESTS)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
   FetchContent_Declare(googletest

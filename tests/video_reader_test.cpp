@@ -11,15 +11,16 @@
 
 namespace {
 
-// Writes a small clip of flat frames getting brighter (0, 20, 40, ...) into the build folder,
-// using OpenCV's built-in MJPEG encoder, which every platform has. Each test writes its own
-// file, so tests can run in parallel.
+// A small clip of flat frames getting brighter (0, 20, 40, ...) is written into the build folder
+// with OpenCV's built-in MJPEG encoder, which is available on every platform. A separate file is
+// written for each test, so tests can be run in parallel.
 std::filesystem::path write_clip(int frames, cv::Size size = {64, 48}) {
   const std::string test = ::testing::UnitTest::GetInstance()->current_test_info()->name();
   const std::filesystem::path path = std::filesystem::path(VBB_TEST_OUTPUT_DIR) / (test + ".avi");
   cv::VideoWriter writer(path.string(), cv::CAP_OPENCV_MJPEG,
                          cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 30.0, size);
-  if (!writer.isOpened()) throw std::runtime_error("can't write " + path.string());
+  if (!writer.isOpened())
+    throw std::runtime_error("the clip couldn't be written: " + path.string());
   for (int i = 0; i < frames; ++i) writer.write(cv::Mat(size, CV_8UC3, cv::Scalar::all(20.0 * i)));
   return path;
 }
@@ -45,7 +46,7 @@ TEST(VideoReader, DecodesIntoOneBuffer) {
   vbb::VideoReader reader(write_clip(3));
   const std::optional<cv::Mat> first = reader.next();
   const std::optional<cv::Mat> second = reader.next();
-  if (!first || !second) FAIL() << "the clip has fewer than 2 frames";
+  if (!first || !second) FAIL() << "fewer than 2 frames were found in the clip";
   EXPECT_EQ(first->data, second->data);
 }
 

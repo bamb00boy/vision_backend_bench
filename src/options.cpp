@@ -10,22 +10,22 @@
 namespace vbb {
 namespace {
 
-// Joins the parts into the message of an std::invalid_argument.
+// The parts are joined into the message of an std::invalid_argument.
 std::invalid_argument error(std::initializer_list<std::string_view> parts) {
   std::string message;
   for (const std::string_view part : parts) message.append(part);
   return std::invalid_argument(message);
 }
 
-// A whole decimal number of at least `min`, or an error that names the option.
+// A whole decimal number of at least `min`, or an error in which the option is named.
 int parse_int(std::string_view option, std::string_view text, int min) {
   int value = 0;
   const char* first = text.data();
   const char* last = first + text.size();
   const auto [stop, ec] = std::from_chars(first, last, value);
   if (ec != std::errc{} || stop != last || value < min) {
-    throw error(
-        {option, " needs a whole number of at least ", std::to_string(min), ", not '", text, "'"});
+    throw error({"a whole number of at least ", std::to_string(min), " is required for ", option,
+                 ", not '", text, "'"});
   }
   return value;
 }
@@ -38,7 +38,8 @@ Options parse_options(std::span<const std::string_view> args) {
     std::string_view name = args[i];
     if (!name.starts_with("--")) throw error({"unexpected argument '", name, "'"});
 
-    // "--name=value" carries its value; otherwise the value is the next argument.
+    // With "--name=value", the value is carried inline; otherwise it is taken from the next
+    // argument.
     std::string_view inline_value;
     const std::size_t eq = name.find('=');
     const bool has_inline_value = eq != std::string_view::npos;
@@ -51,10 +52,10 @@ Options parse_options(std::span<const std::string_view> args) {
       if (!has_inline_value && i + 1 < args.size() && !args[i + 1].starts_with("--")) {
         return args[++i];
       }
-      throw error({name, " needs a value"});
+      throw error({"no value was given for ", name});
     };
     const auto flag = [&](bool& field) {
-      if (has_inline_value) throw error({name, " doesn't take a value"});
+      if (has_inline_value) throw error({"a value isn't accepted by ", name});
       field = true;
     };
 
@@ -87,7 +88,7 @@ Options parse_options(std::span<const std::string_view> args) {
 
   if (o.help || o.version) return o;
   if (o.video.empty()) throw error({"--video is required"});
-  if (!o.dry_run && o.model.empty()) throw error({"--model is required, unless you use --dry-run"});
+  if (!o.dry_run && o.model.empty()) throw error({"--model is required unless --dry-run is given"});
   return o;
 }
 
@@ -95,13 +96,13 @@ std::string_view usage() {
   return "usage: vbb --video FILE --dry-run [--frames N] [--warmup N] [--loop]\n"
          "       vbb --version | --help\n"
          "\n"
-         "  --video FILE   the video to read\n"
-         "  --dry-run      only read the video, timing each frame (the only mode so far)\n"
-         "  --frames N     frames to time (default 600)\n"
-         "  --warmup N     frames to read first, untimed (default 30)\n"
-         "  --loop         when the video ends, start again from the first frame\n"
+         "  --video FILE   the video to be read\n"
+         "  --dry-run      the video is only read, with each frame timed (the only mode so far)\n"
+         "  --frames N     number of frames to be timed (default 600)\n"
+         "  --warmup N     number of frames read first, untimed (default 30)\n"
+         "  --loop         the video is restarted from its first frame when it ends\n"
          "\n"
-         "Coming with the model backends: --model, --backend, --json and --draw.\n";
+         "--model, --backend, --json and --draw are added with the model backends.\n";
 }
 
 }  // namespace vbb

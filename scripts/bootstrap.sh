@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
-# Install vbb's toolchain and C++ dependencies into deps/ inside this repository.
+# vbb's toolchain and C++ dependencies are installed into deps/ inside this repository.
 #
 #   ./scripts/bootstrap.sh
 #
-# Each component goes into deps/<name>/ (with a .vbb-stamp saying what is installed there);
-# deps/bin/ links the tools:
-#   uv                         Python package manager; provides Python for the tools below and .venv
+# Each component is put into deps/<name>/, with a .vbb-stamp file recording what is installed
+# there, and the tools are linked from deps/bin/:
+#   uv                         Python package manager, by which Python is provided for the tools
+#                              below and for .venv
 #   cmake, ctest, ninja        official release binaries
 #   clang-format, clang-tidy   LLVM's wheels from PyPI, installed with uv
-#   onnxruntime                ONNX Runtime C/C++ SDK, from Microsoft's NuGet package
+#   onnxruntime                ONNX Runtime C/C++ SDK, taken from Microsoft's NuGet package
 #   opencv                     built from source: static, core/imgproc/imgcodecs/videoio only
 #
-# Nothing goes through Homebrew, apt, pip or conda, and nothing is written outside the
-# repository. Every download is checked against the SHA-256 pinned below. Re-running installs
-# only what is missing or out of date. To uninstall everything: rm -rf deps build .venv
+# Homebrew, apt, pip and conda aren't used, and nothing is written outside the repository.
+# Every download is checked against the SHA-256 pinned below. On a re-run, only what is missing
+# or out of date is installed. Everything is removed with: rm -rf deps build .venv
 #
-# Needs a C/C++ compiler (Xcode or its Command Line Tools on macOS, build-essential on Linux),
-# curl, tar and unzip. On Linux, OpenCV's video reader also needs FFmpeg's development
-# packages: pkg-config libavcodec-dev libavformat-dev libswscale-dev.
-# Set VBB_KEEP_DOWNLOADS=1 to keep the downloaded archives in deps/cache/downloads.
+# A C/C++ compiler (Xcode or its Command Line Tools on macOS, build-essential on Linux), curl,
+# tar and unzip are required. On Linux, FFmpeg's development packages are also needed for
+# OpenCV's video reader: pkg-config libavcodec-dev libavformat-dev libswscale-dev.
+# With VBB_KEEP_DOWNLOADS=1, the downloaded archives are kept in deps/cache/downloads.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +29,8 @@ DEPS="$VBB_DEPS"
 DOWNLOADS="$DEPS/cache/downloads"
 
 # --- Pinned versions ------------------------------------------------------------------------
-# To upgrade one: change it here, put the new checksums in artifact(), re-run this script.
+# A component is upgraded by changing its version here, putting the new checksums in
+# artifact() and re-running this script.
 UV_VERSION=0.13.10
 CMAKE_VERSION=4.5.1
 NINJA_VERSION=1.13.2
@@ -55,9 +57,9 @@ esac
 CURL=curl
 if [ -x /usr/bin/curl ]; then CURL=/usr/bin/curl; fi
 
-# artifact <component>: set URL and SHA256 for this platform. The checksums are the digests
-# GitHub publishes for the release assets (uv, CMake, Ninja), the SHA-256 of the NuGet package
-# after checking it against the SHA-512 in the nuget.org catalog (ONNX Runtime), and the
+# artifact <component>: URL and SHA256 are set for this platform. The checksums are the digests
+# published by GitHub for the release assets (uv, CMake, Ninja), the SHA-256 of the NuGet package
+# after it was checked against the SHA-512 in the nuget.org catalog (ONNX Runtime), and the
 # SHA-256 of GitHub's source archive (OpenCV).
 artifact() {
   local gh=https://github.com
@@ -90,9 +92,9 @@ artifact() {
       URL=$gh/ninja-build/ninja/releases/download/v$NINJA_VERSION/ninja-linux-aarch64.zip
       SHA256=fd2cacc8050a7f12a16a2e48f9e06fca5c14fc4c2bee2babb67b58be17a607fc ;;
     onnxruntime:*)
-      # github.com/microsoft/onnxruntime, and with it the release archives, returned 404 when
-      # this was written (November 2026). Microsoft publishes the same C/C++ SDK on nuget.org:
-      # one package holding the headers and the libraries for every platform.
+      # A 404 was returned by github.com/microsoft/onnxruntime, and with it the release archives,
+      # when this was written (November 2026). The same C/C++ SDK is published by Microsoft on
+      # nuget.org: one package with the headers and the libraries for every platform.
       URL=https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg
       SHA256=a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db ;;
     opencv:*)
@@ -107,8 +109,9 @@ sha256_of() {
     cut -d' ' -f1
 }
 
-# fetch <component>: download its pinned archive into deps/cache/downloads/<component>/ (unless a
-# verified copy is already there), check the checksum, and set ARCHIVE to its path.
+# fetch <component>: its pinned archive is downloaded into deps/cache/downloads/<component>/
+# (unless a verified copy is already there), the checksum is checked, and ARCHIVE is set to its
+# path.
 fetch() {
   artifact "$1"
   local dir="$DOWNLOADS/$1"
@@ -122,20 +125,20 @@ fetch() {
   actual="$(sha256_of "$ARCHIVE.part")"
   if [ "$actual" != "$SHA256" ]; then
     rm -f "$ARCHIVE.part"
-    die "checksum mismatch for ${URL##*/}: expected $SHA256, got $actual"
+    die "checksum mismatch for ${URL##*/}: $SHA256 was expected, $actual was found"
   fi
   mv "$ARCHIVE.part" "$ARCHIVE"
 }
 
-# drop_archive <component>: delete its download once installed (unless VBB_KEEP_DOWNLOADS=1).
+# drop_archive <component>: its download is deleted once installed (unless VBB_KEEP_DOWNLOADS=1).
 drop_archive() {
   if [ "${VBB_KEEP_DOWNLOADS:-0}" != 1 ]; then rm -rf "$DOWNLOADS/$1"; fi
 }
 
-# current <dir> <stamp>: true if <dir> already holds exactly what <stamp> describes.
+# current <dir> <stamp>: true if exactly what is described by <stamp> is already in <dir>.
 current() { [ -f "$1/.vbb-stamp" ] && [ "$(cat "$1/.vbb-stamp")" = "$2" ]; }
 
-# scratch <name>: print a fresh, empty directory under deps/tmp to unpack or build in.
+# scratch <name>: a fresh, empty directory under deps/tmp is printed, to be unpacked or built in.
 scratch() {
   local d="$DEPS/tmp/$1"
   rm -rf "$d"
@@ -143,14 +146,14 @@ scratch() {
   printf '%s\n' "$d"
 }
 
-# place <staged dir> <dest> <stamp>: move a finished install into deps/ and record it.
+# place <staged dir> <dest> <stamp>: a finished install is moved into deps/ and recorded.
 place() {
   printf '%s\n' "$3" >"$1/.vbb-stamp"
   rm -rf "$2"
   mv "$1" "$2"
 }
 
-# link <path under deps> <name>: make deps/bin/<name> point at it.
+# link <path under deps> <name>: deps/bin/<name> is pointed at it.
 link() {
   mkdir -p "$DEPS/bin"
   ln -sfn "../$1" "$DEPS/bin/$2"
@@ -182,8 +185,8 @@ install_cmake() {
     t="$(scratch cmake)"
     tar -xzf "$ARCHIVE" -C "$t"
     mv "$t/cmake-$CMAKE_VERSION"-* "$t/out"
-    # Keep the command-line tools and their modules; drop cmake-gui (and its Qt) and the
-    # HTML docs, about half the size.
+    # The command-line tools and their modules are kept; cmake-gui (with its Qt) and the HTML
+    # docs, about half the size, are dropped.
     if [ "$PLATFORM" = macos-arm64 ]; then
       (cd "$t/out/CMake.app/Contents" && rm -rf Frameworks PlugIns MacOS doc bin/cmake-gui)
     else
@@ -215,9 +218,9 @@ install_ninja() {
   link ninja/bin/ninja ninja
 }
 
-# clang-format and clang-tidy come from LLVM's PyPI wheels (much smaller than a full LLVM).
-# uv puts their environments in deps/uv-tools, the Python they run on in deps/python and the
-# commands in deps/bin (see scripts/env.sh).
+# clang-format and clang-tidy are taken from LLVM's PyPI wheels (much smaller than a full LLVM).
+# Their environments are put in deps/uv-tools by uv, the Python they run on in deps/python, and
+# the commands in deps/bin (see scripts/env.sh).
 install_clang_tools() {
   local dest="$DEPS/uv-tools"
   local stamp="clang-format $CLANG_FORMAT_VERSION, clang-tidy $CLANG_TIDY_VERSION, python $PYTHON_VERSION"
@@ -232,8 +235,9 @@ install_clang_tools() {
   printf '%s\n' "$stamp" >"$dest/.vbb-stamp"
 }
 
-# uv links cpython-3.12-<platform> to cpython-3.12.16-<platform> by absolute path, so moving the
-# repo breaks the link. Point each one at its target's name instead, which survives moves.
+# cpython-3.12-<platform> is linked to cpython-3.12.16-<platform> by uv with an absolute path, so
+# the link is broken when the repo is moved. Each one is pointed at its target's name instead,
+# which survives moves.
 relink_python() {
   local l
   for l in "$DEPS"/python/cpython-*; do
@@ -241,7 +245,7 @@ relink_python() {
   done
 }
 
-# Lays the NuGet package out like Microsoft's release archives: include/, lib/, VERSION_NUMBER.
+# The NuGet package is laid out like Microsoft's release archives: include/, lib/, VERSION_NUMBER.
 install_onnxruntime() {
   local dest="$DEPS/onnxruntime" stamp="onnxruntime $ORT_VERSION (nuget)"
   if current "$dest" "$stamp"; then return 0; fi
@@ -260,8 +264,8 @@ install_onnxruntime() {
   mv "$t/pkg/build/native/include" "$t/out/include"
   mv "$t/pkg/LICENSE" "$t/pkg/ThirdPartyNotices.txt" "$t/out/"
   printf '%s\n' "$ORT_VERSION" >"$t/out/VERSION_NUMBER"
-  # Binaries record the library's install name (macOS) or SONAME (Linux), not the file they
-  # linked, so a file with that name has to sit next to the real one.
+  # The library's install name (macOS) or SONAME (Linux) is recorded in binaries, not the file
+  # they were linked against, so a file with that name has to be put next to the real one.
   local native="$t/pkg/runtimes/$rid/native" lib="$t/out/lib" real soname
   case "$PLATFORM" in
     macos-*)
@@ -290,23 +294,23 @@ install_opencv() {
   local flags=(
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_INSTALL_LIBDIR=lib
-    -DBUILD_SHARED_LIBS=OFF                     # static: nothing to locate at run time
-    -DBUILD_LIST=core,imgproc,imgcodecs,videoio # only the modules vbb uses
+    -DBUILD_SHARED_LIBS=OFF                     # static: nothing is looked up at run time
+    -DBUILD_LIST=core,imgproc,imgcodecs,videoio # only the modules used by vbb
     -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOCS=OFF
     -DBUILD_opencv_apps=OFF -DBUILD_JAVA=OFF -DOPENCV_PYTHON_SKIP_DETECTION=ON
     -DWITH_ADE=OFF                              # G-API's ADE: else exported but never built
-    -DENABLE_CCACHE=OFF                         # ccache would keep its cache in ~
+    -DENABLE_CCACHE=OFF                         # ccache's cache would be kept in ~
     # Image codecs: PNG and JPEG, built from OpenCV's bundled sources.
     -DOPENCV_FORCE_3RDPARTY_BUILD=ON
     -DWITH_TIFF=OFF -DWITH_WEBP=OFF -DWITH_AVIF=OFF -DWITH_OPENEXR=OFF -DWITH_JASPER=OFF
     -DWITH_OPENJPEG=OFF
-    # Optional libraries OpenCV would otherwise pick up from wherever they are installed.
+    # Optional libraries that would otherwise be picked up by OpenCV wherever they're installed.
     -DWITH_OPENCL=OFF -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_EIGEN=OFF -DWITH_LAPACK=OFF
     -DWITH_PROTOBUF=OFF -DWITH_FLATBUFFERS=OFF -DWITH_VTK=OFF -DWITH_GTK=OFF
     -DWITH_GSTREAMER=OFF -DWITH_V4L=OFF -DWITH_OBSENSOR=OFF -DWITH_VA=OFF -DWITH_VA_INTEL=OFF
-    # Don't search prefixes derived from PATH (Anaconda, Homebrew), $CMAKE_PREFIX_PATH or
-    # CMake's package registry. That also stops CMake finding a compiler by itself, so each
-    # platform below names one.
+    # Prefixes derived from PATH (Anaconda, Homebrew), $CMAKE_PREFIX_PATH and CMake's package
+    # registry aren't searched. A compiler then can't be found by CMake itself, so one is named
+    # for each platform below.
     -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF
     -DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF
     -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
@@ -324,14 +328,14 @@ install_opencv() {
       local cc cxx # $CC and $CXX if set, else whatever cc and c++ are on PATH
       cc="$(command -v "${CC:-cc}" || true)"
       cxx="$(command -v "${CXX:-c++}" || true)"
-      if [ -z "$cc" ] || [ -z "$cxx" ]; then die "no C/C++ compiler found: install build-essential"; fi
+      if [ -z "$cc" ] || [ -z "$cxx" ]; then die "no C/C++ compiler was found: build-essential is needed"; fi
       flags+=(
         "-DCMAKE_C_COMPILER=$cc" "-DCMAKE_CXX_COMPILER=$cxx"
         -DWITH_FFMPEG=ON # FFmpeg development packages from the system (see the top)
       )
       if ! pkg-config --exists libavcodec libavformat libswscale 2>/dev/null; then
-        warn "FFmpeg development packages not found, so OpenCV won't read .mp4 files."
-        warn "Install them (see the top of this script), then rm -rf deps/opencv and re-run."
+        warn "FFmpeg's development packages weren't found, so .mp4 files can't be read by OpenCV."
+        warn "Once they're installed (see the top of this script), deps/opencv is deleted and this script re-run."
       fi
       ;;
   esac
@@ -352,7 +356,7 @@ install_opencv() {
   check_opencv "$dest"
   if grep -rlE 'anaconda|miniconda|miniforge|/opt/homebrew|/opt/local/|/usr/local/' \
     "$dest/lib/cmake" >/dev/null 2>&1; then
-    warn "OpenCV's CMake files mention a Homebrew/conda/local prefix; it may not be self-contained:"
+    warn "a Homebrew, conda or local prefix is mentioned in OpenCV's CMake files, so it may not be self-contained:"
     grep -rnoE 'anaconda[^;" ]*|miniconda[^;" ]*|miniforge[^;" ]*|/opt/homebrew[^;" ]*|/opt/local/[^;" ]*|/usr/local/[^;" ]*' \
       "$dest/lib/cmake" >&2 || true
   fi
@@ -361,9 +365,9 @@ install_opencv() {
   drop_archive opencv
 }
 
-# check_opencv <prefix>: configure a three-line project against the install, the way
-# vbb's CMakeLists.txt finds it. This fails if OpenCV's CMake files refer to anything
-# that wasn't installed.
+# check_opencv <prefix>: a three-line project is configured against the install, the way it is
+# found by vbb's CMakeLists.txt. This fails if anything that wasn't installed is referred to by
+# OpenCV's CMake files.
 check_opencv() {
   local c
   c="$(scratch opencv-check)"
@@ -379,7 +383,7 @@ EOF
 write_manifest() {
   local d py
   {
-    echo "# Installed by scripts/bootstrap.sh ($PLATFORM). Delete deps/ to uninstall."
+    echo "# Installed by scripts/bootstrap.sh ($PLATFORM). Everything is removed by deleting deps/."
     for d in "$DEPS"/*/; do
       if [ -f "$d.vbb-stamp" ]; then printf '%-12s %s\n' "$(basename "$d")" "$(cat "$d.vbb-stamp")"; fi
     done
@@ -400,10 +404,10 @@ main() {
   install_opencv
   rm -rf "$DEPS/tmp"
   write_manifest
-  log "done. deps/ now holds:"
+  log "done. Installed in deps/:"
   cat "$DEPS/MANIFEST.txt" >&2
   (cd "$DEPS" && du -sh -- */) >&2
-  log "next: source scripts/env.sh, then cmake --preset release && cmake --build --preset release && ctest --preset release"
+  log "the project is then built and tested with: source scripts/env.sh && cmake --preset release && cmake --build --preset release && ctest --preset release"
 }
 
 main "$@"

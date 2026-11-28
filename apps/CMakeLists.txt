@@ -1,5 +1,5 @@
-# The library's target is already called vbb, so the program's target is vbb_cli; OUTPUT_NAME
-# still names the file vbb.
+# The name vbb is already taken by the library's target, so the program's target is called
+# vbb_cli; through OUTPUT_NAME, the file is still named vbb.
 add_executable(vbb_cli vbb.cpp)
 set_target_properties(vbb_cli PROPERTIES OUTPUT_NAME vbb)
 target_link_libraries(vbb_cli PRIVATE vbb)

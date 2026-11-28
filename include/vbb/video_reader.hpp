@@ -9,17 +9,17 @@
 
 namespace vbb {
 
-// Reads a video file one frame at a time, decoding every frame into the same buffer.
+// A video file is read one frame at a time, with every frame decoded into the same buffer.
 class VideoReader {
  public:
-  // Throws std::runtime_error if the file doesn't exist or can't be opened as a video.
+  // std::runtime_error is thrown if the file doesn't exist or can't be opened as a video.
   explicit VideoReader(const std::filesystem::path& path);
 
-  // The next frame (8-bit BGR), or nothing once the video has ended. The frame shares the
-  // reader's buffer, so it is only valid until the next call.
+  // The next frame (8-bit BGR), or nothing once the video has ended. The reader's buffer is
+  // shared by the frame, so the frame is only valid until the next call.
   std::optional<cv::Mat> next();
 
-  // Goes back to the first frame. False if that failed.
+  // The video is taken back to its first frame; false is returned if that failed.
   bool rewind();
 
   [[nodiscard]] int width() const { return width_; }
@@ -38,16 +38,16 @@ class VideoReader {
   std::string backend_;
 };
 
-// How long each read took.
+// The time taken by each read.
 struct ReadTimes {
   int warmup = 0;          // frames read, untimed, before timing started
   int loops = 0;           // times the video was started again from the first frame
   std::vector<double> ms;  // one entry per timed frame
 };
 
-// Reads `warmup` frames without timing them, then times up to `frames` more reads. When the
-// video ends it stops early, or with `loop` starts again from the first frame; the rewind itself
-// isn't timed.
+// `warmup` frames are read untimed, then up to `frames` more reads are timed. When the video ends,
+// the timing is stopped early, or with `loop` the video is restarted from its first frame; the
+// rewind itself isn't timed.
 ReadTimes time_reads(VideoReader& reader, int warmup, int frames, bool loop = false);
 
 }  // namespace vbb

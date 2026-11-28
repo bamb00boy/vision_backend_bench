@@ -4,8 +4,8 @@
 
 #include <gtest/gtest.h>
 
-// Twenty frame times in ms: a typical frame of about 11 ms, and two 30 ms stutters that an
-// average would blur but p95 shows.
+// Twenty frame times in ms: a typical frame of about 11 ms, and two 30 ms stutters that would be
+// blurred by an average but are shown by p95.
 TEST(Percentile, ReportsTheMedianAndTheTail) {
   std::vector<double> times;
   times.insert(times.end(), 6, 10.0);

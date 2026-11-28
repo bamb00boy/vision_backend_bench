@@ -6,27 +6,27 @@
 
 namespace vbb {
 
-// What `vbb` was asked to do, from its command line.
+// What was asked of `vbb` on its command line.
 struct Options {
   std::filesystem::path video;      // --video
   std::filesystem::path model;      // --model
   std::string backend = "ort-cpu";  // --backend
-  int frames = 600;                 // --frames: frames to measure
-  int warmup = 30;                  // --warmup: frames to run first, without measuring
-  std::filesystem::path json;       // --json: where to write the measurements
-  std::filesystem::path draw;       // --draw: where to write the video with the boxes drawn on
-  bool dry_run = false;             // --dry-run: only read the video, timing each frame
-  bool loop = false;                // --loop: start the video again when it ends
+  int frames = 600;                 // --frames: number of frames to be measured
+  int warmup = 30;                  // --warmup: number of frames run first, unmeasured
+  std::filesystem::path json;       // --json: file the measurements are written to
+  std::filesystem::path draw;       // --draw: file the video with boxes drawn on is written to
+  bool dry_run = false;             // --dry-run: the video is only read, with each frame timed
+  bool loop = false;                // --loop: the video is restarted when it ends
   bool help = false;                // --help
   bool version = false;             // --version
 };
 
-// Parses the arguments that follow the program name, as "--name value" or "--name=value".
-// Throws std::invalid_argument, with a message naming the option, for unknown options, missing
-// values, bad numbers and missing required options.
+// The arguments that follow the program name are parsed, as "--name value" or "--name=value".
+// std::invalid_argument is thrown, with a message in which the option is named, for unknown
+// options, missing values, bad numbers and missing required options.
 Options parse_options(std::span<const std::string_view> args);
 
-// The text --help prints.
+// The text printed by --help.
 std::string_view usage();
 
 }  // namespace vbb

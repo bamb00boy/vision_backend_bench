@@ -1,9 +1,9 @@
-# Finds the ONNX Runtime C/C++ SDK. When ONNXRuntime_ROOT is set, looks only there: headers in
-# include/ (release archive, NuGet layout) or include/onnxruntime/ (Homebrew), library in lib/.
-# scripts/bootstrap.sh installs it to deps/onnxruntime, with the VERSION_NUMBER file that
-# Microsoft's release archives have.
+# The ONNX Runtime C/C++ SDK is found here. When ONNXRuntime_ROOT is set, only that folder is
+# searched: headers in include/ (release archive, NuGet layout) or include/onnxruntime/ (Homebrew),
+# library in lib/. The SDK is installed to deps/onnxruntime by scripts/bootstrap.sh, with the
+# VERSION_NUMBER file that is included in Microsoft's release archives.
 #
-# Defines ONNXRuntime::ONNXRuntime, and ONNXRuntime_VERSION when VERSION_NUMBER exists.
+# ONNXRuntime::ONNXRuntime is defined, and ONNXRuntime_VERSION too when VERSION_NUMBER exists.
 
 if(ONNXRuntime_ROOT)
   set(_vbb_ort_search PATHS "${ONNXRuntime_ROOT}" NO_DEFAULT_PATH)
