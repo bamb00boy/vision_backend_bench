@@ -11,6 +11,7 @@ struct Options {
   std::filesystem::path video;      // --video
   std::filesystem::path model;      // --model
   std::string backend = "ort-cpu";  // --backend
+  int threads = 2;                  // --threads: CPU threads given to the backend
   int frames = 600;                 // --frames: number of frames to be measured
   int warmup = 30;                  // --warmup: number of frames run first, unmeasured
   std::filesystem::path json;       // --json: file the measurements are written to

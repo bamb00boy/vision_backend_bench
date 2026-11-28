@@ -34,6 +34,7 @@ TEST(Options, HasDefaults) {
   EXPECT_EQ(o.frames, 600);
   EXPECT_EQ(o.warmup, 30);
   EXPECT_EQ(o.backend, "ort-cpu");
+  EXPECT_EQ(o.threads, 2);
   EXPECT_TRUE(o.model.empty());
   EXPECT_FALSE(o.loop);
 }
@@ -42,11 +43,12 @@ TEST(Options, ReadsLoop) { EXPECT_TRUE(parse({"--video", "v.mp4", "--dry-run", "
 
 TEST(Options, ReadsEveryOption) {
   const vbb::Options o =
-      parse({"--video", "v.mp4", "--model", "m.onnx", "--backend", "coreml-ane", "--frames", "100",
-             "--warmup", "0", "--json", "r.json", "--draw", "out.mp4"});
+      parse({"--video", "v.mp4", "--model", "m.onnx", "--backend", "coreml-ane", "--threads", "4",
+             "--frames", "100", "--warmup", "0", "--json", "r.json", "--draw", "out.mp4"});
   EXPECT_EQ(o.video, "v.mp4");
   EXPECT_EQ(o.model, "m.onnx");
   EXPECT_EQ(o.backend, "coreml-ane");
+  EXPECT_EQ(o.threads, 4);
   EXPECT_EQ(o.frames, 100);
   EXPECT_EQ(o.warmup, 0);
   EXPECT_EQ(o.json, "r.json");
@@ -85,6 +87,12 @@ TEST(Options, RejectBadArgumentsByName) {
   expect_error({"--video", "v.mp4", "--dry-run=yes"}, "a value isn't accepted by --dry-run");
   expect_error({"--video", "v.mp4", "--dry-run", "--loop=1"}, "a value isn't accepted by --loop");
   expect_error({"--video", "v.mp4", "--dry-run", "extra"}, "unexpected argument 'extra'");
+  expect_error({"--video", "v.mp4", "--model", "m.onnx", "--threads", "0"},
+               "a whole number of at least 1 is required for --threads");
   expect_error({"--dry-run"}, "--video is required");
   expect_error({"--video", "v.mp4"}, "--model is required");
+  expect_error({"--video", "v.mp4", "--dry-run", "--json", "r.json"},
+               "--json and --draw are only used when a model is run");
+  expect_error({"--video", "v.mp4", "--dry-run", "--draw", "out.mp4"},
+               "--json and --draw are only used when a model is run");
 }

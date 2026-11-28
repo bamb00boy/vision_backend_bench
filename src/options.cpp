@@ -65,6 +65,8 @@ Options parse_options(std::span<const std::string_view> args) {
       o.model = value();
     } else if (name == "--backend") {
       o.backend = value();
+    } else if (name == "--threads") {
+      o.threads = parse_int(name, value(), 1);
     } else if (name == "--frames") {
       o.frames = parse_int(name, value(), 1);
     } else if (name == "--warmup") {
@@ -89,20 +91,28 @@ Options parse_options(std::span<const std::string_view> args) {
   if (o.help || o.version) return o;
   if (o.video.empty()) throw error({"--video is required"});
   if (!o.dry_run && o.model.empty()) throw error({"--model is required unless --dry-run is given"});
+  if (o.dry_run && (!o.json.empty() || !o.draw.empty())) {
+    throw error({"--json and --draw are only used when a model is run, not with --dry-run"});
+  }
   return o;
 }
 
 std::string_view usage() {
-  return "usage: vbb --video FILE --dry-run [--frames N] [--warmup N] [--loop]\n"
+  return "usage: vbb --video FILE --model FILE [--backend NAME] [--threads N] [--frames N]\n"
+         "           [--warmup N] [--loop] [--json FILE] [--draw FILE]\n"
+         "       vbb --video FILE --dry-run [--frames N] [--warmup N] [--loop]\n"
          "       vbb --version | --help\n"
          "\n"
-         "  --video FILE   the video to be read\n"
-         "  --dry-run      the video is only read, with each frame timed (the only mode so far)\n"
-         "  --frames N     number of frames to be timed (default 600)\n"
-         "  --warmup N     number of frames read first, untimed (default 30)\n"
-         "  --loop         the video is restarted from its first frame when it ends\n"
-         "\n"
-         "--model, --backend, --json and --draw are added with the model backends.\n";
+         "  --video FILE    the video to be read\n"
+         "  --model FILE    the model to be run on every frame (.onnx for ort-cpu)\n"
+         "  --backend NAME  the engine by which the model is run (default ort-cpu)\n"
+         "  --threads N     number of CPU threads given to the engine (default 2)\n"
+         "  --frames N      number of frames to be timed (default 600)\n"
+         "  --warmup N      number of frames run first, untimed (default 30)\n"
+         "  --loop          the video is restarted from its first frame when it ends\n"
+         "  --json FILE     the measurements are written to FILE as JSON\n"
+         "  --draw FILE     a copy of the video is written to FILE, with the boxes drawn on\n"
+         "  --dry-run       the video is only read, with each frame timed; no model is needed\n";
 }
 
 }  // namespace vbb

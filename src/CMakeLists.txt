@@ -1,10 +1,17 @@
 # Each source file is listed here once it exists, because a listed file that doesn't exist yet
 # is rejected by CMake.
 add_library(vbb
+  backends/ort_backend.cpp
+  backends/registry.cpp
+  coco.cpp
+  draw.cpp
   options.cpp
+  pipeline.cpp
+  postprocess.cpp
   preprocess.cpp
   preprocess_neon.cpp
   preprocess_scalar.cpp
+  report.cpp
   version.cpp
   video_reader.cpp)
 target_include_directories(vbb PUBLIC ${PROJECT_SOURCE_DIR}/include)

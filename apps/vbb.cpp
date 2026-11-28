@@ -1,13 +1,28 @@
-// vbb: the command-line tool and benchmark harness. So far only the reading of a video is timed
-// (--dry-run); running the models is added next.
+// vbb: the command-line tool and benchmark harness. With a model, every frame of the video is
+// taken through the whole pipeline and each stage is timed; with --dry-run, only the reading is.
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <memory>
+#include <numeric>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <opencv2/core/mat.hpp>
+#include <opencv2/videoio.hpp>
+
+#include "vbb/backend.hpp"
+#include "vbb/draw.hpp"
 #include "vbb/options.hpp"
+#include "vbb/pipeline.hpp"
+#include "vbb/report.hpp"
 #include "vbb/timing.hpp"
 #include "vbb/version.hpp"
 #include "vbb/video_reader.hpp"
@@ -16,21 +31,16 @@ namespace {
 
 void print(std::FILE* out, std::string_view text) { std::fwrite(text.data(), 1, text.size(), out); }
 
-// The video is read, each frame after the warm-up is timed, and the median and p95 read times
-// are printed.
-int dry_run(const vbb::Options& opt) {
-  vbb::VideoReader reader(opt.video);
+void print_video(const vbb::Options& opt, const vbb::VideoReader& reader) {
   std::printf("video:  %s (%dx%d, %.2f fps, decoded by %s)\n", opt.video.c_str(), reader.width(),
               reader.height(), reader.fps(), reader.backend().c_str());
-  const vbb::ReadTimes t = vbb::time_reads(reader, opt.warmup, opt.frames, opt.loop);
-  if (t.ms.empty()) {
-    std::fprintf(stderr, "vbb: no frames were left to be timed after %d warm-up frames\n",
-                 t.warmup);
-    return 1;
-  }
-  std::printf("frames: %zu timed, after %d warm-up", t.ms.size(), t.warmup);
-  if (t.loops > 0) std::printf(", with the video restarted %d time(s)", t.loops);
-  if (std::cmp_less(t.ms.size(), opt.frames)) {
+}
+
+// The line about how many frames were timed, with a note when fewer than --frames were.
+void print_frames(const vbb::Options& opt, std::size_t timed, int warmup, int loops) {
+  std::printf("frames: %zu timed, after %d warm-up", timed, warmup);
+  if (loops > 0) std::printf(", with the video restarted %d time(s)", loops);
+  if (std::cmp_less(timed, opt.frames)) {
     if (opt.loop) {
       std::printf(" (fewer than %d were available, and the video couldn't be restarted)",
                   opt.frames);
@@ -39,8 +49,122 @@ int dry_run(const vbb::Options& opt) {
                   opt.frames);
     }
   }
-  std::printf("\nread:   p50 %.3f ms, p95 %.3f ms per frame\n", vbb::percentile(t.ms, 50),
+  std::printf("\n");
+}
+
+// The video is read, each frame after the warm-up is timed, and the median and p95 read times
+// are printed.
+int dry_run(const vbb::Options& opt) {
+  vbb::VideoReader reader(opt.video);
+  print_video(opt, reader);
+  const vbb::ReadTimes t = vbb::time_reads(reader, opt.warmup, opt.frames, opt.loop);
+  if (t.ms.empty()) {
+    std::fprintf(stderr, "vbb: no frames were left to be timed after %d warm-up frames\n",
+                 t.warmup);
+    return 1;
+  }
+  print_frames(opt, t.ms.size(), t.warmup, t.loops);
+  std::printf("read:   p50 %.3f ms, p95 %.3f ms per frame\n", vbb::percentile(t.ms, 50),
               vbb::percentile(t.ms, 95));
+  return 0;
+}
+
+// `writer` is opened for `path`: H.264, or else MPEG-4, for .mp4 and .mov files, and Motion JPEG
+// for .avi files, with whichever codec is available on this system.
+void open_writer(cv::VideoWriter& writer, const std::filesystem::path& path, double fps,
+                 cv::Size size) {
+  using cv::VideoWriter;
+  const std::vector<int> codecs = path.extension() == ".avi"
+                                      ? std::vector<int>{VideoWriter::fourcc('M', 'J', 'P', 'G')}
+                                      : std::vector<int>{VideoWriter::fourcc('a', 'v', 'c', '1'),
+                                                         VideoWriter::fourcc('m', 'p', '4', 'v')};
+  if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
+  for (const int codec : codecs) {
+    if (writer.open(path.string(), codec, fps > 0.0 ? fps : 30.0, size)) return;
+  }
+  throw std::runtime_error("the video couldn't be opened for writing: " + path.string());
+}
+
+void print_stage(const char* name, std::span<const double> ms) {
+  const vbb::Summary s = vbb::summarize(ms);
+  std::printf("%-12s %8.3f %8.3f %8.3f\n", name, s.p50, s.p95, s.mean);
+}
+
+// The model is loaded, every frame is taken through the pipeline, and the time of each stage is
+// printed, and written as JSON with --json. With --draw, the boxes are drawn onto a copy of the
+// video.
+int model_run(const vbb::Options& opt) {
+  vbb::VideoReader reader(opt.video);
+  const std::unique_ptr<vbb::Backend> backend =
+      vbb::make_backend(opt.backend, {.threads = opt.threads});
+  vbb::Timer timer;
+  timer.start();
+  backend->load(opt.model);
+  const double load_ms = timer.ms();
+  const std::array<std::int64_t, 4> shape = backend->input_shape();
+
+  print_video(opt, reader);
+  std::printf("model:  %s (input %lldx%lldx%lldx%lld), run by %s with %d thread(s)\n",
+              opt.model.c_str(), static_cast<long long>(shape[0]), static_cast<long long>(shape[1]),
+              static_cast<long long>(shape[2]), static_cast<long long>(shape[3]),
+              std::string(backend->name()).c_str(), opt.threads);
+
+  cv::VideoWriter writer;
+  vbb::FrameCallback draw;
+  if (!opt.draw.empty()) {
+    open_writer(writer, opt.draw, reader.fps(), {reader.width(), reader.height()});
+    draw = [&writer](cv::Mat& frame, std::span<const vbb::Detection> boxes) {
+      vbb::draw_detections(frame, boxes);
+      writer.write(frame);
+    };
+  }
+
+  const vbb::RunResult r = vbb::run_sequential(
+      reader, *backend, {.warmup = opt.warmup, .frames = opt.frames, .loop = opt.loop}, draw);
+  writer.release();
+  if (r.ms.total.empty()) {
+    std::fprintf(stderr, "vbb: no frames were left to be timed after %d warm-up frames\n",
+                 r.warmup);
+    return 1;
+  }
+
+  std::printf("load:   %.1f ms for the model, %.1f ms for its first run\n", load_ms,
+              r.first_run_ms);
+  print_frames(opt, r.ms.total.size(), r.warmup, r.loops);
+  std::printf("\n%-12s %8s %8s %8s\n", "stage", "p50 ms", "p95 ms", "mean ms");
+  print_stage("read", r.ms.read);
+  print_stage("letterbox", r.ms.letterbox);
+  print_stage("convert", r.ms.convert);
+  print_stage("inference", r.ms.inference);
+  print_stage("postprocess", r.ms.postprocess);
+  print_stage("total", r.ms.total);
+
+  const double mean_total = vbb::summarize(r.ms.total).mean;
+  const double boxes = std::accumulate(r.detections.begin(), r.detections.end(), 0.0,
+                                       [](double sum, const std::vector<vbb::Detection>& d) {
+                                         return sum + static_cast<double>(d.size());
+                                       }) /
+                       static_cast<double>(r.detections.size());
+  std::printf("\nspeed:  %.1f frames per second, from the mean total; %.1f boxes per frame\n",
+              mean_total > 0.0 ? 1000.0 / mean_total : 0.0, boxes);
+
+  if (!opt.json.empty()) {
+    vbb::RunInfo info;
+    info.vbb_version = VBB_VERSION;
+    info.video = opt.video.string();
+    info.width = reader.width();
+    info.height = reader.height();
+    info.fps = reader.fps();
+    info.decoder = reader.backend();
+    info.model = opt.model.string();
+    info.backend = std::string(backend->name());
+    info.threads = opt.threads;
+    info.input_shape = shape;
+    info.load_ms = load_ms;
+    vbb::write_json(opt.json, info, r);
+    std::printf("json:   %s\n", opt.json.c_str());
+  }
+  if (!opt.draw.empty()) std::printf("drawn:  %s\n", opt.draw.c_str());
   return 0;
 }
 
@@ -64,17 +188,7 @@ int run(int argc, char** argv) {
                 vbb::onnxruntime_version().c_str());
     return 0;
   }
-  if (!opt.dry_run) {
-    std::fprintf(stderr,
-                 "vbb: running a model isn't implemented yet; only --dry-run is supported\n");
-    return 2;
-  }
-  if (!opt.json.empty() || !opt.draw.empty()) {
-    std::fprintf(stderr, "vbb: --json and --draw aren't implemented yet\n");
-    return 2;
-  }
-
-  return dry_run(opt);
+  return opt.dry_run ? dry_run(opt) : model_run(opt);
 }
 
 }  // namespace
