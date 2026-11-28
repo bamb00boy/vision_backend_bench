@@ -1,7 +1,6 @@
 #include "vbb/version.hpp"
 
 #include <onnxruntime_c_api.h>
-
 #include <opencv2/core/utility.hpp>
 
 namespace vbb {

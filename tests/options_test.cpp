@@ -1,0 +1,84 @@
+#include "vbb/options.hpp"
+
+#include <initializer_list>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+vbb::Options parse(std::initializer_list<std::string_view> args) {
+  const std::vector<std::string_view> list(args);
+  return vbb::parse_options(list);
+}
+
+// The message parse_options throws for these arguments, or "" if it doesn't throw.
+std::string error_for(std::initializer_list<std::string_view> args) {
+  try {
+    parse(args);
+  } catch (const std::invalid_argument& e) {
+    return e.what();
+  }
+  return "";
+}
+
+}  // namespace
+
+TEST(Options, HasDefaults) {
+  const vbb::Options o = parse({"--video", "clip.mp4", "--dry-run"});
+  EXPECT_EQ(o.video, "clip.mp4");
+  EXPECT_TRUE(o.dry_run);
+  EXPECT_EQ(o.frames, 600);
+  EXPECT_EQ(o.warmup, 30);
+  EXPECT_EQ(o.backend, "ort-cpu");
+  EXPECT_TRUE(o.model.empty());
+}
+
+TEST(Options, ReadsEveryOption) {
+  const vbb::Options o =
+      parse({"--video", "v.mp4", "--model", "m.onnx", "--backend", "coreml-ane", "--frames", "100",
+             "--warmup", "0", "--json", "r.json", "--draw", "out.mp4"});
+  EXPECT_EQ(o.video, "v.mp4");
+  EXPECT_EQ(o.model, "m.onnx");
+  EXPECT_EQ(o.backend, "coreml-ane");
+  EXPECT_EQ(o.frames, 100);
+  EXPECT_EQ(o.warmup, 0);
+  EXPECT_EQ(o.json, "r.json");
+  EXPECT_EQ(o.draw, "out.mp4");
+  EXPECT_FALSE(o.dry_run);
+}
+
+TEST(Options, AcceptsNameEqualsValue) {
+  const vbb::Options o = parse({"--video=v.mp4", "--frames=42", "--dry-run"});
+  EXPECT_EQ(o.video, "v.mp4");
+  EXPECT_EQ(o.frames, 42);
+}
+
+TEST(Options, NeedNothingElseForHelpOrVersion) {
+  EXPECT_TRUE(parse({"--help"}).help);
+  EXPECT_TRUE(parse({"--version"}).version);
+}
+
+TEST(Options, RejectBadArgumentsByName) {
+  const auto expect_error = [](std::initializer_list<std::string_view> args,
+                               std::string_view expected) {
+    const std::string message = error_for(args);
+    EXPECT_NE(message.find(expected), std::string::npos)
+        << "expected an error mentioning '" << expected << "', got '" << message << "'";
+  };
+  expect_error({"--video", "v.mp4", "--dry-run", "--fast"}, "unknown option '--fast'");
+  expect_error({"--video"}, "--video needs a value");
+  expect_error({"--video", "--dry-run"}, "--video needs a value");
+  expect_error({"--video=", "--dry-run"}, "--video needs a value");
+  expect_error({"--video", "v.mp4", "--dry-run", "--frames", "0"}, "--frames needs a whole number");
+  expect_error({"--video", "v.mp4", "--dry-run", "--frames", "12x"}, "not '12x'");
+  expect_error({"--video", "v.mp4", "--dry-run", "--warmup", "-1"},
+               "--warmup needs a whole number");
+  expect_error({"--video", "v.mp4", "--dry-run=yes"}, "--dry-run doesn't take a value");
+  expect_error({"--video", "v.mp4", "--dry-run", "extra"}, "unexpected argument 'extra'");
+  expect_error({"--dry-run"}, "--video is required");
+  expect_error({"--video", "v.mp4"}, "--model is required");
+}

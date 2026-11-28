@@ -19,6 +19,15 @@ Tools) on macOS, `build-essential` on Linux. Everything else is installed into `
 versions and SHA-256 checksums pinned in [scripts/bootstrap.sh](scripts/bootstrap.sh), and
 `deps/MANIFEST.txt` lists what is installed. To remove it all: `rm -rf deps build .venv`.
 
+## Run
+
+So far `vbb` times how fast a video is read and decoded, the first stage of the pipeline:
+
+```bash
+./build/release/apps/vbb --video path/to/clip.mp4 --dry-run   # 30 warm-up frames, then 600 timed
+./build/release/apps/vbb --help
+```
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).

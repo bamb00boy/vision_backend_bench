@@ -1,3 +1,12 @@
-# Google style, with 100-column lines.
+# Google style, with 100-column lines. Includes are grouped as: the file's own header, the C++
+# standard library, other libraries (OpenCV, ONNX Runtime, GoogleTest, ...), then this project.
 BasedOnStyle: Google
 ColumnLimit: 100
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<[a-z_]+>$'
+    Priority: 1
+  - Regex: '^<'
+    Priority: 2
+  - Regex: '^"'
+    Priority: 3
