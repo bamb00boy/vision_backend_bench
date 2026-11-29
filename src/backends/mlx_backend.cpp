@@ -1,8 +1,8 @@
 // The ONNX graph is run here by Apple's MLX: the nodes are taken in order, and each is carried out
 // with MLX's operations, of which a lazy graph is built; the whole of it is traced once by
-// mx::compile, which fuses what it can into fewer GPU kernels. Only the operations found in models
-// like YOLOX's are supported (Conv, Sigmoid, Mul, Add, Concat, MaxPool, Resize, Slice, Reshape and
-// Transpose), and a model with any other is refused when it's loaded.
+// mx::compile, which fuses what it can into fewer GPU kernels. What each node asks for is read by
+// vbb/onnx_ops.hpp, which is shared with the MPSGraph backend. Only the operations found in models
+// like YOLOX's are supported, and a model with any other is refused when it's loaded.
 //
 // MLX's convolutions work in the channels-last layout (NHWC), and ONNX's graphs in NCHW. So each
 // value is marked with its layout: values are turned into NHWC where a convolution, pooling or
@@ -17,7 +17,6 @@
 #include <functional>
 #include <limits>
 #include <memory>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -28,6 +27,7 @@
 #include <mlx/mlx.h>
 
 #include "vbb/onnx_model.hpp"
+#include "vbb/onnx_ops.hpp"
 
 namespace vbb {
 namespace {
@@ -44,23 +44,26 @@ struct Value {
 using Values = std::unordered_map<std::string, Value>;
 
 [[noreturn]] void unsupported(const onnx::Node& node, const std::string& what) {
-  throw std::runtime_error("mlx: in the " + node.op_type + " node '" + node.name + "', " + what +
+  throw std::runtime_error("in the " + node.op_type + " node '" + node.name + "', " + what +
                            " isn't supported");
 }
 
 // Axis `axis` of a 4-dimensional NCHW tensor, as an axis of the same tensor in NHWC.
-int nhwc_axis(std::int64_t axis) {
+int nhwc_axis(std::size_t axis) {
   constexpr std::array<int, 4> kAxes = {0, 3, 1, 2};
-  return kAxes.at(static_cast<std::size_t>(axis));
+  return kAxes.at(axis);
 }
 
-std::vector<int> to_ints(const std::vector<std::int64_t>& v) { return {v.begin(), v.end()}; }
+// The shape of `v` as ONNX sees it, in NCHW.
+std::vector<std::int64_t> onnx_shape(const Value& v) {
+  const mx::Shape& s = v.a.shape();
+  if (v.nhwc) return {s[0], s[3], s[1], s[2]};
+  return {s.begin(), s.end()};
+}
 
-const std::set<std::string_view>& supported_operations() {
-  static const std::set<std::string_view> ops = {"Add",   "Concat",   "Conv",   "MaxPool",
-                                                 "Mul",   "Reshape",  "Resize", "Sigmoid",
-                                                 "Slice", "Transpose"};
-  return ops;
+template <class T>
+std::vector<int> to_ints(const T& v) {
+  return {v.begin(), v.end()};
 }
 
 class MlxBackend final : public Backend {
@@ -82,37 +85,16 @@ class MlxBackend final : public Backend {
     if (!std::filesystem::exists(model))
       throw std::runtime_error("no such model: " + model.string());
     if (gpu_ && !mx::metal::is_available()) {
-      throw std::runtime_error("mlx: no Metal GPU is available on this machine");
+      throw std::runtime_error(name_ + ": no Metal GPU is available on this machine");
     }
     model_ = onnx::read_model(model);
     const onnx::Graph& graph = model_.graph;
-    tensors_.clear();
-    for (const onnx::Tensor& t : graph.initializers) tensors_.emplace(t.name, &t);
-
-    // The graph's one input is the one that isn't also a weight.
+    tensors_ = onnx::weights_of(graph);
     const onnx::ValueInfo* input = nullptr;
-    for (const onnx::ValueInfo& v : graph.inputs) {
-      if (tensors_.contains(v.name)) continue;
-      if (input != nullptr) throw std::runtime_error("mlx: a model with one input is needed");
-      input = &v;
-    }
-    if (input == nullptr || input->elem_type != onnx::kFloat || input->shape.size() != 4 ||
-        std::ranges::any_of(input->shape, [](std::int64_t d) { return d <= 0; })) {
-      throw std::runtime_error(
-          "mlx: a model whose input is a float tensor of a fixed NCHW shape "
-          "is needed");
-    }
-    if (graph.outputs.empty()) throw std::runtime_error("mlx: the model has no output");
-
-    std::set<std::string> missing;
-    for (const onnx::Node& n : graph.nodes) {
-      if (!n.domain.empty() || !supported_operations().contains(n.op_type))
-        missing.insert(n.op_type);
-    }
-    if (!missing.empty()) {
-      std::string list;
-      for (const std::string& op : missing) list += (list.empty() ? "" : ", ") + op;
-      throw std::runtime_error("mlx: these operations of the model aren't supported: " + list);
+    try {
+      input = &onnx::check_graph(graph, tensors_);
+    } catch (const std::runtime_error& e) {
+      throw std::runtime_error(name_ + ": " + e.what());
     }
 
     // Every float weight that's read by a node is made into an MLX array here, once. A
@@ -198,17 +180,6 @@ class MlxBackend final : public Backend {
     unsupported(n, "an input that's neither computed nor a float weight ('" + name + "')");
   }
 
-  // The whole numbers of the weight called `name`, such as a Slice's starts.
-  [[nodiscard]] const std::vector<std::int64_t>& ints(const onnx::Node& n,
-                                                      const std::string& name) const {
-    const auto it = tensors_.find(name);
-    if (it == tensors_.end() ||
-        (it->second->data_type != onnx::kInt64 && it->second->data_type != onnx::kInt32)) {
-      unsupported(n, "a parameter that isn't a constant list of whole numbers ('" + name + "')");
-    }
-    return it->second->ints;
-  }
-
   [[nodiscard]] Value nhwc(const Value& v) const {
     if (v.nhwc) return v;
     if (v.a.ndim() != 4) throw std::runtime_error("mlx: a 4-dimensional value was expected");
@@ -221,27 +192,13 @@ class MlxBackend final : public Backend {
   }
 
   [[nodiscard]] Value conv(const onnx::Node& n, const Values& v) const {
-    if (const onnx::Attribute* a = n.attribute("auto_pad"); a != nullptr && a->s != "NOTSET") {
-      unsupported(n, "auto_pad " + a->s);
-    }
-    const auto list = [&](const char* name, const std::vector<std::int64_t>& fallback) {
-      const onnx::Attribute* a = n.attribute(name);
-      return a != nullptr ? a->ints : fallback;
-    };
-    const std::vector<std::int64_t> strides = list("strides", {1, 1});
-    const std::vector<std::int64_t> dilations = list("dilations", {1, 1});
-    const std::vector<std::int64_t> pads = list("pads", {0, 0, 0, 0});
-    if (strides.size() != 2 || dilations.size() != 2 || pads.size() != 4) {
-      unsupported(n, "a convolution that isn't 2-dimensional");
-    }
-    const onnx::Attribute* group = n.attribute("group");
+    const onnx::ConvParams p = onnx::conv_params(n);
     const mx::array x = nhwc(input(n, 0, v)).a;
     const auto w = weights_.find(n.inputs.at(1));
     if (w == weights_.end()) unsupported(n, "weights that aren't constant");
-    mx::array y = mx::conv_general(
-        x, w->second, to_ints(strides), {static_cast<int>(pads[0]), static_cast<int>(pads[1])},
-        {static_cast<int>(pads[2]), static_cast<int>(pads[3])}, to_ints(dilations), {1, 1},
-        group != nullptr ? static_cast<int>(group->i) : 1, false, device_);
+    mx::array y = mx::conv_general(x, w->second, to_ints(p.strides), {p.pads[0], p.pads[1]},
+                                   {p.pads[2], p.pads[3]}, to_ints(p.dilations), {1, 1}, p.groups,
+                                   false, device_);
     if (n.inputs.size() > 2 && !n.inputs[2].empty()) {
       y = mx::add(y, input(n, 2, v).a, device_);  // the bias, one per output channel (last axis)
     }
@@ -270,11 +227,7 @@ class MlxBackend final : public Backend {
     in.reserve(n.inputs.size());
     for (std::size_t i = 0; i < n.inputs.size(); ++i) in.push_back(input(n, i, v));
     const bool all_nhwc = std::ranges::all_of(in, [](const Value& x) { return x.nhwc; });
-    const onnx::Attribute* attr = n.attribute("axis");
-    if (attr == nullptr) unsupported(n, "a concatenation without an axis");
-    std::int64_t axis = attr->i;
-    const auto rank = static_cast<std::int64_t>(in.front().a.ndim());
-    if (axis < 0) axis += rank;
+    const std::size_t axis = onnx::concat_axis(n, in.front().a.ndim());
     std::vector<mx::array> arrays;
     arrays.reserve(in.size());
     for (const Value& x : in) arrays.push_back(all_nhwc ? x.a : plain(x).a);
@@ -307,143 +260,62 @@ class MlxBackend final : public Backend {
   // first along the rows and then along the columns (the maximum of a rectangle is the maximum of
   // the maxima of its rows).
   [[nodiscard]] Value max_pool(const onnx::Node& n, const Values& v) const {
-    const onnx::Attribute* kernel = n.attribute("kernel_shape");
-    if (kernel == nullptr || kernel->ints.size() != 2) unsupported(n, "a pool that isn't 2-D");
-    if (const onnx::Attribute* a = n.attribute("ceil_mode"); a != nullptr && a->i != 0) {
-      unsupported(n, "ceil_mode");
-    }
-    if (const onnx::Attribute* a = n.attribute("dilations");
-        a != nullptr && std::ranges::any_of(a->ints, [](std::int64_t d) { return d != 1; })) {
-      unsupported(n, "dilation");
-    }
-    if (const onnx::Attribute* a = n.attribute("auto_pad"); a != nullptr && a->s != "NOTSET") {
-      unsupported(n, "auto_pad " + a->s);
-    }
-    const onnx::Attribute* strides_attr = n.attribute("strides");
-    const onnx::Attribute* pads_attr = n.attribute("pads");
-    const std::vector<std::int64_t> strides =
-        strides_attr != nullptr ? strides_attr->ints : std::vector<std::int64_t>{1, 1};
-    const std::vector<std::int64_t> pads =
-        pads_attr != nullptr ? pads_attr->ints : std::vector<std::int64_t>{0, 0, 0, 0};
-    const auto positive = [](std::int64_t d) { return d >= 1; };
-    if (strides.size() != 2 || pads.size() != 4 || !std::ranges::all_of(kernel->ints, positive) ||
-        !std::ranges::all_of(strides, positive)) {
-      unsupported(n, "a pool whose sizes, strides or padding aren't those of a 2-D pool");
-    }
+    const onnx::PoolParams p = onnx::max_pool_params(n);
     const mx::array x = nhwc(input(n, 0, v)).a;
     // The padding is filled with minus infinity, so that it's never the maximum.
     const mx::array padded =
-        mx::pad(x, {1, 2}, mx::Shape{static_cast<int>(pads[0]), static_cast<int>(pads[1])},
-                mx::Shape{static_cast<int>(pads[2]), static_cast<int>(pads[3])},
+        mx::pad(x, {1, 2}, mx::Shape{p.pads[0], p.pads[1]}, mx::Shape{p.pads[2], p.pads[3]},
                 mx::array(-std::numeric_limits<float>::infinity()), "constant", device_);
-    const auto kh = static_cast<int>(kernel->ints[0]);
-    const auto kw = static_cast<int>(kernel->ints[1]);
-    const auto sh = static_cast<int>(strides[0]);
-    const auto sw = static_cast<int>(strides[1]);
-    const int out_h = (padded.shape(1) - kh) / sh + 1;
-    const int out_w = (padded.shape(2) - kw) / sw + 1;
-    const mx::array rows = window_max(padded, 1, kh, sh, out_h);
-    return {.a = window_max(rows, 2, kw, sw, out_w), .nhwc = true};
+    if (padded.shape(1) < p.kernel[0] || padded.shape(2) < p.kernel[1]) {
+      unsupported(n, "a window larger than the padded input");
+    }
+    const int out_h = (padded.shape(1) - p.kernel[0]) / p.strides[0] + 1;
+    const int out_w = (padded.shape(2) - p.kernel[1]) / p.strides[1] + 1;
+    const mx::array rows = window_max(padded, 1, p.kernel[0], p.strides[0], out_h);
+    return {.a = window_max(rows, 2, p.kernel[1], p.strides[1], out_w), .nhwc = true};
   }
 
-  // Nearest-neighbour resizing by whole factors, as in YOLOX's upsampling: with the "asymmetric"
-  // coordinates and "floor" rounding, each value is simply repeated.
+  // Nearest-neighbour resizing by whole factors, as in YOLOX's upsampling: each value is repeated.
   [[nodiscard]] Value resize(const onnx::Node& n, const Values& v) const {
-    const auto text = [&](const char* name, const char* fallback) {
-      const onnx::Attribute* a = n.attribute(name);
-      return a != nullptr ? a->s : std::string(fallback);
-    };
-    if (text("mode", "nearest") != "nearest" ||
-        text("coordinate_transformation_mode", "half_pixel") != "asymmetric" ||
-        text("nearest_mode", "round_prefer_floor") != "floor") {
-      unsupported(n, "resizing other than nearest-neighbour with asymmetric coordinates");
-    }
-    if (n.inputs.size() < 3) unsupported(n, "resizing without scales");
-    const auto it = tensors_.find(n.inputs[2]);
-    if (it == tensors_.end() || it->second->floats.size() != 4) {
-      unsupported(n, "scales that aren't four constant numbers");
-    }
-    const std::vector<float>& scales = it->second->floats;
-    const auto whole = [](float s) {
-      return s >= 1.0f && s == static_cast<float>(static_cast<int>(s));
-    };
-    if (scales[0] != 1.0f || scales[1] != 1.0f || !whole(scales[2]) || !whole(scales[3])) {
-      unsupported(n, "scales other than whole factors of the height and width");
-    }
+    const std::array<int, 2> factors = onnx::resize_factors(n, tensors_);
     const mx::array x = nhwc(input(n, 0, v)).a;
-    const mx::array taller = mx::repeat(x, static_cast<int>(scales[2]), 1, device_);
-    return {.a = mx::repeat(taller, static_cast<int>(scales[3]), 2, device_), .nhwc = true};
+    const mx::array taller = mx::repeat(x, factors[0], 1, device_);
+    return {.a = mx::repeat(taller, factors[1], 2, device_), .nhwc = true};
   }
 
   [[nodiscard]] Value slice(const onnx::Node& n, const Values& v) const {
     const Value x = input(n, 0, v);
-    if (n.inputs.size() < 3) unsupported(n, "a slice without starts and ends");
-    const std::vector<std::int64_t>& starts = ints(n, n.inputs[1]);
-    const std::vector<std::int64_t>& ends = ints(n, n.inputs[2]);
-    const auto rank = static_cast<std::int64_t>(x.a.ndim());
-    std::vector<std::int64_t> axes;
-    if (n.inputs.size() > 3 && !n.inputs[3].empty()) {
-      axes = ints(n, n.inputs[3]);
-    } else {
-      for (std::size_t i = 0; i < starts.size(); ++i) axes.push_back(static_cast<std::int64_t>(i));
-    }
-    std::vector<std::int64_t> steps(starts.size(), 1);
-    if (n.inputs.size() > 4 && !n.inputs[4].empty()) steps = ints(n, n.inputs[4]);
-    if (ends.size() != starts.size() || axes.size() != starts.size() ||
-        steps.size() != starts.size()) {
-      unsupported(n, "lists of starts, ends, axes and steps of different lengths");
-    }
-
-    mx::Shape start(static_cast<std::size_t>(rank), 0);
+    const auto rank = static_cast<std::size_t>(x.a.ndim());
+    mx::Shape start(rank, 0);
     mx::Shape stop = x.a.shape();
-    mx::Shape stride(static_cast<std::size_t>(rank), 1);
-    for (std::size_t j = 0; j < starts.size(); ++j) {
-      std::int64_t onnx_axis = axes[j] < 0 ? axes[j] + rank : axes[j];
-      if (onnx_axis < 0 || onnx_axis >= rank) unsupported(n, "an axis out of range");
-      const auto axis = static_cast<std::size_t>(x.nhwc ? nhwc_axis(onnx_axis) : onnx_axis);
-      if (steps[j] <= 0) unsupported(n, "a step that isn't positive");
-      const std::int64_t dim = x.a.shape(static_cast<int>(axis));
-      // As in ONNX: negative positions count from the end, and both are clamped to the axis.
-      const std::int64_t s =
-          std::clamp(starts[j] < 0 ? starts[j] + dim : starts[j], std::int64_t{0}, dim);
-      const std::int64_t e =
-          std::clamp(ends[j] < 0 ? ends[j] + dim : ends[j], std::int64_t{0}, dim);
-      start[axis] = static_cast<int>(s);
-      stop[axis] = static_cast<int>(std::max(e, s));
-      stride[axis] = static_cast<int>(steps[j]);
+    mx::Shape stride(rank, 1);
+    for (const onnx::SliceAxis& s : onnx::slice_params(n, tensors_, onnx_shape(x))) {
+      const auto axis = x.nhwc ? static_cast<std::size_t>(nhwc_axis(s.axis)) : s.axis;
+      start[axis] = static_cast<int>(s.start);
+      stop[axis] = static_cast<int>(s.stop);
+      stride[axis] = static_cast<int>(s.step);
     }
     return {.a = mx::slice(x.a, start, stop, stride, device_), .nhwc = x.nhwc};
   }
 
   [[nodiscard]] Value reshape(const onnx::Node& n, const Values& v) const {
     const Value x = plain(input(n, 0, v));
-    if (n.inputs.size() < 2) unsupported(n, "a reshape without a shape");
-    if (const onnx::Attribute* a = n.attribute("allowzero"); a != nullptr && a->i != 0) {
-      unsupported(n, "allowzero");
-    }
-    const std::vector<std::int64_t>& shape = ints(n, n.inputs[1]);
-    mx::Shape to;
-    for (std::size_t i = 0; i < shape.size(); ++i) {
-      // As in ONNX: 0 keeps the input's size of that axis, and -1 is worked out.
-      const std::int64_t d = shape[i] == 0 ? x.a.shape(static_cast<int>(i)) : shape[i];
-      to.push_back(static_cast<int>(d));
-    }
-    return {.a = mx::reshape(x.a, to, device_), .nhwc = false};
+    const std::vector<std::int64_t> to = onnx::reshape_params(n, tensors_, onnx_shape(x));
+    return {.a = mx::reshape(x.a, mx::Shape(to.begin(), to.end()), device_), .nhwc = false};
   }
 
   [[nodiscard]] Value transpose(const onnx::Node& n, const Values& v) const {
     const Value x = plain(input(n, 0, v));
-    const onnx::Attribute* perm = n.attribute("perm");
-    if (perm == nullptr) return {.a = mx::transpose(x.a, device_), .nhwc = false};
-    return {.a = mx::transpose(x.a, to_ints(perm->ints), device_), .nhwc = false};
+    const std::vector<std::size_t> perm = onnx::transpose_perm(n, x.a.ndim());
+    return {.a = mx::transpose(x.a, to_ints(perm), device_), .nhwc = false};
   }
 
   std::string name_;
   bool gpu_;
   mx::Device device_;
   onnx::Model model_;
-  std::unordered_map<std::string, const onnx::Tensor*> tensors_;  // the weights, by name
-  std::unordered_map<std::string, mx::array> weights_;            // the float ones, in MLX
+  onnx::Weights tensors_;                               // the weights, by name
+  std::unordered_map<std::string, mx::array> weights_;  // the float ones, in MLX
   std::string input_name_;
   std::string output_name_;
   std::array<std::int64_t, 4> input_shape_{};

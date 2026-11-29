@@ -7,6 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "coreml_backend.hpp"
+#include "mpsgraph_backend.hpp"
 #include "ort_backend.hpp"
 #include "vbb/backend.hpp"
 #if defined(VBB_HAS_MLX)
@@ -34,7 +36,30 @@ constexpr std::array kOrtBackends = {
 #endif
 };
 
-// The backends in which the model is run by Apple's MLX, when MLX was found for the build.
+// The backends in which a model exported for Core ML (an .mlpackage, made by
+// scripts/export_coreml.py) is run by Core ML itself, on the compute units in each name.
+struct CoreMlConfig {
+  std::string_view name;
+  ComputeUnits units;
+};
+#if defined(VBB_HAS_APPLE)
+constexpr std::array kCoreMlBackends = {
+    CoreMlConfig{.name = "coreml-cpu", .units = ComputeUnits::kCpuOnly},
+    CoreMlConfig{.name = "coreml-gpu", .units = ComputeUnits::kCpuAndGpu},
+    CoreMlConfig{.name = "coreml-ane", .units = ComputeUnits::kCpuAndNeuralEngine},
+    CoreMlConfig{.name = "coreml-all", .units = ComputeUnits::kAll},
+};
+#else
+constexpr std::array<CoreMlConfig, 0> kCoreMlBackends{};
+#endif
+
+// The backends in which the ONNX graph is run by vbb's own reading of it: built as an MPSGraph, for
+// the GPU, or carried out by Apple's MLX, when MLX was found for the build.
+#if defined(VBB_HAS_APPLE)
+constexpr std::array kMpsGraphBackends = {std::string_view{"mpsgraph"}};
+#else
+constexpr std::array<std::string_view, 0> kMpsGraphBackends{};
+#endif
 struct MlxConfig {
   std::string_view name;
   bool gpu;
@@ -47,9 +72,13 @@ constexpr std::array<MlxConfig, 0> kMlxBackends{};
 #endif
 
 constexpr auto kNames = [] {
-  std::array<std::string_view, kOrtBackends.size() + kMlxBackends.size()> names{};
+  std::array<std::string_view, kOrtBackends.size() + kCoreMlBackends.size() +
+                                   kMpsGraphBackends.size() + kMlxBackends.size()>
+      names{};
   std::size_t i = 0;
   for (const OrtConfig& c : kOrtBackends) names[i++] = c.name;
+  for (const CoreMlConfig& c : kCoreMlBackends) names[i++] = c.name;
+  for (const std::string_view n : kMpsGraphBackends) names[i++] = n;
   for (const MlxConfig& c : kMlxBackends) names[i++] = c.name;
   return names;
 }();
@@ -63,6 +92,14 @@ std::unique_ptr<Backend> make_backend(std::string_view name, const BackendOption
   for (const OrtConfig& config : kOrtBackends) {
     if (config.name == name) return make_ort_backend(options, config);
   }
+#if defined(VBB_HAS_APPLE)
+  for (const CoreMlConfig& config : kCoreMlBackends) {
+    if (config.name == name) return make_coreml_backend(config.name, config.units);
+  }
+  for (const std::string_view n : kMpsGraphBackends) {
+    if (n == name) return make_mpsgraph_backend(n);
+  }
+#endif
 #if defined(VBB_HAS_MLX)
   for (const MlxConfig& config : kMlxBackends) {
     if (config.name == name) return make_mlx_backend(config.name, config.gpu);

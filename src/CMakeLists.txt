@@ -6,6 +6,7 @@ add_library(vbb
   coco.cpp
   draw.cpp
   onnx_model.cpp
+  onnx_ops.cpp
   options.cpp
   pipeline.cpp
   postprocess.cpp
@@ -20,6 +21,13 @@ target_link_libraries(vbb PUBLIC ${OpenCV_LIBS} PRIVATE ONNXRuntime::ONNXRuntime
 target_compile_options(vbb PRIVATE -Wall -Wextra -Wpedantic)
 
 if(VBB_APPLE)
+  # The backends of Apple's own frameworks are written in Objective-C++, compiled with automatic
+  # reference counting (ARC), and linked with the frameworks they call: Core ML is run directly by
+  # coreml_backend.mm, and the ONNX graph is built as an MPSGraph by mpsgraph_backend.mm.
+  target_sources(vbb PRIVATE backends/coreml_backend.mm backends/mpsgraph_backend.mm)
+  target_compile_options(vbb PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+  target_link_libraries(vbb PRIVATE "-framework Foundation" "-framework CoreML"
+    "-framework Metal" "-framework MetalPerformanceShadersGraph")
   target_compile_definitions(vbb PUBLIC VBB_HAS_APPLE=1)
   if(MLX_FOUND)
     target_sources(vbb PRIVATE backends/mlx_backend.cpp)

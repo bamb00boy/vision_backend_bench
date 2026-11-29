@@ -133,12 +133,13 @@ TEST(OrtBackend, RejectsAnInputOfTheWrongShape) {
 }
 
 #if defined(VBB_HAS_APPLE)
-// The backends of the Apple layer, each with a phrase expected in its notes, and the number of CPU
-// threads it's expected to report when 1 is asked for.
+// The backends of the Apple layer, each with a phrase expected in its notes, the number of CPU
+// threads it's expected to report when 1 is asked for, and the model it's given (in models/).
 struct AppleCase {
   const char* name;
   const char* note;
   int threads;
+  const char* model = "yolox_nano.onnx";
 };
 
 class AppleBackend : public ::testing::TestWithParam<AppleCase> {};
@@ -148,6 +149,23 @@ std::string apple_case_name(const ::testing::TestParamInfo<AppleCase>& info) {
   std::ranges::replace(name, '-', '_');
   return name;
 }
+
+// The Core ML models are made from the ONNX model by scripts/export_coreml.py, in 32-bit floats
+// for the CPU and in 16-bit floats for the other compute units. How Core ML plans to run each is
+// reported (for the CPU, everything on the CPU).
+INSTANTIATE_TEST_SUITE_P(
+    CoreMLDirect, AppleBackend,
+    ::testing::Values(AppleCase{"coreml-cpu", "Core ML plans its", 0, "yolox_nano_fp32.mlpackage"},
+                      AppleCase{"coreml-gpu", "Core ML plans its", 0, "yolox_nano_fp16.mlpackage"},
+                      AppleCase{"coreml-ane", "Core ML plans its", 0, "yolox_nano_fp16.mlpackage"},
+                      AppleCase{"coreml-all", "Core ML plans its", 0, "yolox_nano_fp16.mlpackage"}),
+    apple_case_name);
+
+// MPSGraph, to which no thread count is given either.
+INSTANTIATE_TEST_SUITE_P(MPSGraph, AppleBackend,
+                         ::testing::Values(AppleCase{"mpsgraph", "369 nodes are run by MPSGraph",
+                                                     0}),
+                         apple_case_name);
 
 // Core ML, reached through ONNX Runtime: how much of the model is taken by Core ML is reported, as
 // it was logged by ONNX Runtime, and ONNX Runtime's threads are used for the rest.
@@ -174,9 +192,13 @@ TEST_P(AppleBackend, IsListed) {
 }
 
 TEST_P(AppleBackend, RunsTheModelOnAGreyImage) {
-  if (!std::filesystem::exists(model_path())) GTEST_SKIP() << "./scripts/get_models.sh is needed";
+  const std::filesystem::path model = std::filesystem::path(VBB_MODELS_DIR) / GetParam().model;
+  if (!std::filesystem::exists(model)) {
+    GTEST_SKIP() << model.filename() << " is made by ./scripts/get_models.sh (.onnx) and "
+                 << "scripts/export_coreml.py (.mlpackage)";
+  }
   const std::unique_ptr<vbb::Backend> backend = vbb::make_backend(GetParam().name, {.threads = 1});
-  backend->load(model_path());
+  backend->load(model);
   EXPECT_EQ(backend->input_shape(), kShape);
   EXPECT_NE(backend->notes().find(GetParam().note), std::string::npos) << backend->notes();
   EXPECT_EQ(backend->cpu_threads(), GetParam().threads);

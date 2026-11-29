@@ -4,6 +4,7 @@ add_executable(vbb_tests
   buffer_pool_test.cpp
   golden_test.cpp
   onnx_model_test.cpp
+  onnx_ops_test.cpp
   options_test.cpp
   pipeline_test.cpp
   postprocess_test.cpp
