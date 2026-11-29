@@ -34,8 +34,9 @@ struct RunInfo {
   int threads = 0;  // Backend::cpu_threads(): 0 for an engine to which no thread count is given
   std::array<std::int64_t, 4> input_shape{};
   double load_ms = 0.0;
-  std::string pipeline;  // "threaded" or "sequential"
-  int queue = 0;         // the capacity of each queue, for the threaded pipeline
+  std::string pipeline;         // "threaded" or "sequential"
+  int queue = 0;                // the capacity of each queue, for the threaded pipeline
+  std::string prepare = "cpu";  // where the frames were prepared for the model: "cpu" or "gpu"
 };
 
 // `text` as a JSON string, with its quotes, and with quotes, backslashes and control characters

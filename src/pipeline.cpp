@@ -16,6 +16,7 @@
 
 #include "vbb/bounded_queue.hpp"
 #include "vbb/buffer_pool.hpp"
+#include "vbb/metal_prepare.hpp"
 #include "vbb/preprocess.hpp"
 #include "vbb/timing.hpp"
 
@@ -138,6 +139,8 @@ RunResult run_sequential(VideoReader& reader, Backend& backend, const RunOptions
   const ModelInput model_input{.data = chw.data(), .shape = shape};
   cv::Mat frame;
   cv::Mat boxed;
+  std::optional<MetalPrepare> gpu;  // for the preparation on the GPU; it's made once, here
+  if (options.prepare == Prepare::kGpu) gpu.emplace();
 
   RunResult r;
   reserve(r, options.frames);
@@ -152,13 +155,21 @@ RunResult run_sequential(VideoReader& reader, Backend& backend, const RunOptions
     FrameTimes t;
     t.read = frame_timer.ms();
 
-    stage.start();
-    const Letterbox g = letterbox(frame, boxed, input);
-    t.letterbox = stage.ms();
+    Letterbox g;
+    if (gpu) {
+      // The letterbox and the conversion at once, on the GPU; the time is given to the letterbox.
+      stage.start();
+      g = gpu->letterbox_to_chw(frame, input, chw.data());
+      t.letterbox = stage.ms();
+    } else {
+      stage.start();
+      g = letterbox(frame, boxed, input);
+      t.letterbox = stage.ms();
 
-    stage.start();
-    to_chw(boxed, chw.data());
-    t.convert = stage.ms();
+      stage.start();
+      to_chw(boxed, chw.data());
+      t.convert = stage.ms();
+    }
 
     stage.start();
     const ModelOutput out = backend.run(model_input);
@@ -250,19 +261,31 @@ RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& 
     });
     threads.start([&] {
       try {
-        cv::Mat boxed;  // used by this thread only
+        cv::Mat boxed;                    // used by this thread only
+        std::optional<MetalPrepare> gpu;  // likewise, for the preparation on the GPU
+        if (options.prepare == Prepare::kGpu) gpu.emplace();
         Timer stage;
         while (std::optional<Item> item = to_prepare.pop()) {
-          stage.start();
-          item->g = letterbox(*item->frame, boxed, input);
-          item->t.letterbox = stage.ms();
-          // Without a callback, the frame isn't needed again, and its buffer is given back at once.
-          if (!on_frame) item->frame.reset();
-          item->input = inputs.acquire();
-          if (!item->input) break;
-          stage.start();
-          to_chw(boxed, item->input->data());
-          item->t.convert = stage.ms();
+          if (gpu) {
+            // The model's input buffer is needed first, as the kernel's result is copied into it.
+            item->input = inputs.acquire();
+            if (!item->input) break;
+            stage.start();
+            item->g = gpu->letterbox_to_chw(*item->frame, input, item->input->data());
+            item->t.letterbox = stage.ms();  // the letterbox and the conversion at once
+            if (!on_frame) item->frame.reset();
+          } else {
+            stage.start();
+            item->g = letterbox(*item->frame, boxed, input);
+            item->t.letterbox = stage.ms();
+            // Without a callback, the frame isn't needed again, and its buffer is given back now.
+            if (!on_frame) item->frame.reset();
+            item->input = inputs.acquire();
+            if (!item->input) break;
+            stage.start();
+            to_chw(boxed, item->input->data());
+            item->t.convert = stage.ms();
+          }
           if (!to_infer.push(std::move(*item))) break;
         }
       } catch (...) {

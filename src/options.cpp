@@ -77,6 +77,12 @@ Options parse_options(std::span<const std::string_view> args) {
       o.draw = value();
     } else if (name == "--queue") {
       o.queue = parse_int(name, value(), 1);
+    } else if (name == "--prepare") {
+      const std::string_view where = value();
+      if (where != "cpu" && where != "gpu") {
+        throw error({"--prepare is either cpu or gpu, not '", where, "'"});
+      }
+      o.gpu_prepare = where == "gpu";
     } else if (name == "--sequential") {
       flag(o.sequential);
     } else if (name == "--dry-run") {
@@ -98,12 +104,16 @@ Options parse_options(std::span<const std::string_view> args) {
   if (o.dry_run && (!o.json.empty() || !o.draw.empty())) {
     throw error({"--json and --draw are only used when a model is run, not with --dry-run"});
   }
+  if (o.dry_run && o.gpu_prepare) {
+    throw error({"--prepare gpu is only used when a model is run, not with --dry-run"});
+  }
   return o;
 }
 
 std::string_view usage() {
   return "usage: vbb --video FILE --model FILE [--backend NAME] [--threads N] [--frames N]\n"
-         "           [--warmup N] [--loop] [--queue N | --sequential] [--json FILE] [--draw FILE]\n"
+         "           [--warmup N] [--loop] [--queue N | --sequential] [--prepare cpu|gpu]\n"
+         "           [--json FILE] [--draw FILE]\n"
          "       vbb --video FILE --dry-run [--frames N] [--warmup N] [--loop]\n"
          "       vbb --version | --help\n"
          "\n"
@@ -123,6 +133,8 @@ std::string_view usage() {
          "  --queue N       number of frames held between two stages (default 4)\n"
          "  --sequential    the stages are run one after another, on one thread, instead of each\n"
          "                  on a thread of its own\n"
+         "  --prepare WHERE where the frames are prepared for the model: cpu (the default), or\n"
+         "                  gpu, by vbb's Metal kernel, in builds with the Apple layer\n"
          "  --json FILE     the measurements are written to FILE as JSON\n"
          "  --draw FILE     a copy of the video is written to FILE, with the boxes drawn on\n"
          "  --dry-run       the video is only read, with each frame timed; no model is needed\n";

@@ -112,7 +112,7 @@ std::string to_json(const RunInfo& info, const RunResult& result) {
   j += R"(  "backend": {"name": )" + json_string(info.backend) + R"(, "threads": )" +
        std::to_string(info.threads) + R"(, "notes": )" + json_string(info.backend_notes) + "},\n";
   j += R"(  "pipeline": {"mode": )" + json_string(info.pipeline) + R"(, "queue": )" +
-       std::to_string(info.queue) + "},\n";
+       std::to_string(info.queue) + R"(, "prepare": )" + json_string(info.prepare) + "},\n";
   j += R"(  "cold_start_ms": {"load": )" + number(info.load_ms) + R"(, "first_run": )" +
        number(result.first_run_ms) + "},\n";
   j += R"(  "frames": {"timed": )" + std::to_string(result.ms.latency.size()) + R"(, "warmup": )" +

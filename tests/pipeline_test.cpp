@@ -224,6 +224,36 @@ TEST_P(Pipeline, PassesOnAnErrorFromTheCallback) {
                std::runtime_error);
 }
 
+#if defined(VBB_HAS_APPLE)
+// The frames of the 1080p test clip are prepared by the GPU exactly as by the CPU (OpenCV's own
+// resizing code is used for that size), so the very same boxes are found.
+TEST_P(Pipeline, FindsTheSameBoxesWithTheFramesPreparedOnTheGpu) {
+  if (!std::filesystem::exists(model_path()) || !std::filesystem::exists(clip_path())) {
+    GTEST_SKIP() << "./scripts/get_models.sh and ./scripts/get_samples.sh are needed";
+  }
+  vbb::RunOptions options{.warmup = 0, .frames = 20};
+  const std::unique_ptr<vbb::Backend> backend = vbb::make_backend("ort-cpu", {.threads = 1});
+  backend->load(model_path());
+  vbb::VideoReader first(clip_path());
+  const vbb::RunResult cpu = run(first, *backend, options);
+  options.prepare = vbb::Prepare::kGpu;
+  vbb::VideoReader second(clip_path());
+  const vbb::RunResult gpu = run(second, *backend, options);
+  ASSERT_EQ(gpu.detections.size(), 20u);
+  EXPECT_TRUE(same_boxes(cpu.detections, gpu.detections));
+  // The whole preparation is timed as the letterbox, and nothing is left for the conversion.
+  EXPECT_TRUE(std::ranges::all_of(gpu.ms.letterbox, [](double ms) { return ms > 0.0; }));
+  EXPECT_TRUE(std::ranges::all_of(gpu.ms.convert, [](double ms) { return ms == 0.0; }));
+}
+#else
+TEST_P(Pipeline, RefusesTheGpuPreparationWithoutTheAppleLayer) {
+  vbb::VideoReader reader(write_clip(3));
+  FakeBackend backend;
+  EXPECT_THROW((void)run(reader, backend, {.frames = 2, .prepare = vbb::Prepare::kGpu}),
+               std::runtime_error);
+}
+#endif
+
 TEST(RunThreaded, FindsTheSameBoxesInTheSameOrderAsRunSequential) {
   // Each frame is brighter than the one before, and the fake model's box is moved by each frame's
   // grey level, so a box of its own is found in every frame, and frames handed on out of order

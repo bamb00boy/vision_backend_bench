@@ -79,6 +79,8 @@ the latency is lowered and the throughput is unchanged.
   each step was held up by them. These are single runs, between which differences of up to 10%
   were seen.
 - With `--queue N`, the number of frames held by each queue is set.
+- With `--prepare gpu`, the frames are prepared for the model on the GPU instead, by vbb's own
+  Metal kernel, in builds with the Apple layer (see [GPU kernels](#gpu-kernels)).
 - With `--json FILE`, the settings, every frame's times and their summary, and the throughput are
   written to FILE.
 - With `--draw FILE`, a copy of the video is written with the boxes drawn on. The encoding isn't
@@ -255,6 +257,50 @@ NEON over the plain loop: at `-O3`, the loop is already vectorised by clang, 16 
 (as is reported by `-Rpass=loop-vectorize`), and the same speed is reached. The NEON version is
 still used on Arm, so that the speed doesn't depend on the loop being vectorised by the compiler;
 elsewhere, the plain loop is used.
+
+## GPU kernels
+
+The preparation of the frames is also written as two GPU kernels of vbb's own, in Metal's shading
+language ([src/metal/kernels.metal](src/metal/kernels.metal)): the conversion on its own, and the
+letterbox and the conversion fused into one kernel, by which `--prepare gpu` is served. The
+kernels' source is embedded into the library when it's built, and compiled by macOS when it's first
+needed, so no Metal compiler has to be installed; they're run from Objective-C++
+([src/metal/metal_prepare.mm](src/metal/metal_prepare.mm)).
+
+In the fused kernel, the frame is resized in the fixed-point arithmetic of OpenCV's own code for
+8-bit images, with its weights and its rounding, so that the same input is made as on the CPU, bit
+for bit, wherever that code is used by OpenCV: for frames made smaller by a factor of 2 or more
+(such as 720p, 1080p and 4K frames for a 416×416 input) and for frames made larger. For other
+sizes, the resizing is handed by OpenCV to other code for Arm (its HAL, carotene and KleidiCV),
+which rounds differently, and values were found to differ from it by at most 1. On the golden
+frame, YOLOX's own input is made bit for bit, and on the test video, the same boxes are found with
+`--prepare gpu` as without it.
+
+```bash
+./build/release/bench/vbb_bench --benchmark_filter='ToCHW|Prepare' \
+  --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
+```
+
+| Benchmark | Median | GPU time | What is measured |
+|---|---:|---:|---|
+| `BM_ToCHW_Neon` | 52.8 µs | | the conversion on the CPU |
+| `BM_ToCHW_Metal` | 355 µs | 37 µs | the conversion on the GPU, with the data copied in and out |
+| `BM_Prepare1080p_Cpu` | 425 µs | | `letterbox()` and `to_chw()`, for one 1080p frame |
+| `BM_Prepare1080p_Metal` | 488 µs | 40 µs | the same, by the fused kernel |
+
+The work itself was done by the GPU in about a tenth of the CPU's time, but each call took longer
+than on the CPU because of the round trip around it: the copying of the data (the 6 MB frame in,
+the 2 MB input out), which took about 0.2 ms of the CPU's time, and the waiting for the GPU to
+start the work and to report its end. Half as much of the CPU's time was spent on the preparation,
+though.
+
+In the pipeline, where frames are prepared only every few milliseconds, the preparation on the GPU
+took longer still: 0.7 ms with MPSGraph, by which the GPU is kept busy, and about 1.0 ms otherwise,
+against 0.53 ms on the CPU. The throughput wasn't changed by it with ONNX Runtime (58 fps) or
+MPSGraph (174 to 181 fps), but with the NeuralNetwork model on the Neural Engine, the inference
+itself was slowed from 5.8 to 7.7–8.0 ms, and the throughput fell from 161–167 to 115–128 fps;
+the cause wasn't investigated. For this model and video, the frames are therefore best prepared
+on the CPU, the default.
 
 ## License
 

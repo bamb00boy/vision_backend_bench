@@ -124,12 +124,19 @@ int model_run(const vbb::Options& opt) {
   }
 
   const vbb::RunOptions run_options{
-      .warmup = opt.warmup, .frames = opt.frames, .loop = opt.loop, .queue = opt.queue};
+      .warmup = opt.warmup,
+      .frames = opt.frames,
+      .loop = opt.loop,
+      .queue = opt.queue,
+      .prepare = opt.gpu_prepare ? vbb::Prepare::kGpu : vbb::Prepare::kCpu};
   if (opt.sequential) {
     std::printf("run:    sequential: each frame is taken through every stage before the next\n");
   } else {
     std::printf("run:    threaded: each stage on a thread of its own, %d frame(s) per queue\n",
                 opt.queue);
+  }
+  if (opt.gpu_prepare) {
+    std::printf("        the frames are prepared on the GPU, by vbb's Metal kernel\n");
   }
   const vbb::RunResult r = opt.sequential ? vbb::run_sequential(reader, *backend, run_options, draw)
                                           : vbb::run_threaded(reader, *backend, run_options, draw);
@@ -145,8 +152,12 @@ int model_run(const vbb::Options& opt) {
   print_frames(opt, r.ms.latency.size(), r.warmup, r.loops);
   std::printf("\n%-12s %8s %8s %8s\n", "stage", "p50 ms", "p95 ms", "mean ms");
   print_stage("read", r.ms.read);
-  print_stage("letterbox", r.ms.letterbox);
-  print_stage("convert", r.ms.convert);
+  if (opt.gpu_prepare) {
+    print_stage("gpu prepare", r.ms.letterbox);  // the letterbox and the conversion at once
+  } else {
+    print_stage("letterbox", r.ms.letterbox);
+    print_stage("convert", r.ms.convert);
+  }
   print_stage("inference", r.ms.inference);
   print_stage("postprocess", r.ms.postprocess);
   print_stage("latency", r.ms.latency);
@@ -180,6 +191,7 @@ int model_run(const vbb::Options& opt) {
     info.load_ms = load_ms;
     info.pipeline = opt.sequential ? "sequential" : "threaded";
     info.queue = opt.sequential ? 0 : opt.queue;
+    info.prepare = opt.gpu_prepare ? "gpu" : "cpu";
     vbb::write_json(opt.json, info, r);
     std::printf("json:   %s\n", opt.json.c_str());
   }

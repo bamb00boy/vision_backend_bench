@@ -46,6 +46,7 @@ vbb::RunInfo example_info() {
   info.load_ms = 40.0;
   info.pipeline = "threaded";
   info.queue = 4;
+  info.prepare = "gpu";
   return info;
 }
 
@@ -94,7 +95,7 @@ TEST(ToJson, HoldsTheSettingsAndEveryStage) {
           R"("video": {"path": "samples/clip.mp4", "width": 1920, "height": 1080, "fps": 30.000)",
           R"("input_shape": [1, 3, 416, 416])",
           R"("backend": {"name": "ort-coreml-ane", "threads": 2, "notes": "359 of the 362 nodes are run by Core ML"})",
-          R"("pipeline": {"mode": "threaded", "queue": 4})",
+          R"("pipeline": {"mode": "threaded", "queue": 4, "prepare": "gpu"})",
           R"("cold_start_ms": {"load": 40.0000, "first_run": 25.5000})",
           R"("frames": {"timed": 2, "warmup": 30, "loops": 1})",
           R"("throughput": {"wall_ms": 100.0000, "fps": 20.000})",

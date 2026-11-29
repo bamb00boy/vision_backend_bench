@@ -37,6 +37,7 @@ TEST(Options, HasDefaults) {
   EXPECT_EQ(o.threads, 2);
   EXPECT_EQ(o.queue, 4);
   EXPECT_FALSE(o.sequential);
+  EXPECT_FALSE(o.gpu_prepare);
   EXPECT_TRUE(o.model.empty());
   EXPECT_FALSE(o.loop);
 }
@@ -44,15 +45,19 @@ TEST(Options, HasDefaults) {
 TEST(Options, ReadsLoop) { EXPECT_TRUE(parse({"--video", "v.mp4", "--dry-run", "--loop"}).loop); }
 
 TEST(Options, ReadsEveryOption) {
-  const vbb::Options o = parse({"--video", "v.mp4", "--model", "m.onnx", "--backend", "coreml-ane",
-                                "--threads", "4", "--frames", "100", "--warmup", "0", "--json",
-                                "r.json", "--draw", "out.mp4", "--queue", "2", "--sequential"});
+  const vbb::Options o =
+      parse({"--video",      "v.mp4",     "--model",  "m.onnx",  "--backend", "coreml-ane",
+             "--threads",    "4",         "--frames", "100",     "--warmup",  "0",
+             "--json",       "r.json",    "--draw",   "out.mp4", "--queue",   "2",
+             "--sequential", "--prepare", "gpu"});
   EXPECT_EQ(o.video, "v.mp4");
   EXPECT_EQ(o.model, "m.onnx");
   EXPECT_EQ(o.backend, "coreml-ane");
   EXPECT_EQ(o.threads, 4);
   EXPECT_EQ(o.queue, 2);
   EXPECT_TRUE(o.sequential);
+  EXPECT_TRUE(o.gpu_prepare);
+  EXPECT_FALSE(parse({"--video", "v.mp4", "--model", "m.onnx", "--prepare=cpu"}).gpu_prepare);
   EXPECT_EQ(o.frames, 100);
   EXPECT_EQ(o.warmup, 0);
   EXPECT_EQ(o.json, "r.json");
@@ -97,6 +102,10 @@ TEST(Options, RejectBadArgumentsByName) {
                "a whole number of at least 1 is required for --queue");
   expect_error({"--video", "v.mp4", "--model", "m.onnx", "--sequential=1"},
                "a value isn't accepted by --sequential");
+  expect_error({"--video", "v.mp4", "--model", "m.onnx", "--prepare", "tpu"},
+               "--prepare is either cpu or gpu, not 'tpu'");
+  expect_error({"--video", "v.mp4", "--dry-run", "--prepare", "gpu"},
+               "--prepare gpu is only used when a model is run");
   expect_error({"--dry-run"}, "--video is required");
   expect_error({"--video", "v.mp4"}, "--model is required");
   expect_error({"--video", "v.mp4", "--dry-run", "--json", "r.json"},

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <span>
 #include <vector>
@@ -12,20 +13,28 @@
 
 namespace vbb {
 
+// Where the frames are prepared for the model: on the CPU, by letterbox() and then to_chw(), or on
+// the GPU, by one of vbb's Metal kernels that does both (MetalPrepare; only in builds with the
+// Apple layer, and refused elsewhere).
+enum class Prepare : std::uint8_t { kCpu, kGpu };
+
 // How a video is run through the model.
 struct RunOptions {
   int warmup = 30;    // frames run first through every stage, untimed
   int frames = 600;   // frames timed after the warm-up
   bool loop = false;  // the video is restarted from its first frame when it ends
   int queue = 4;      // run_threaded() only: the number of frames held by each queue
+  Prepare prepare = Prepare::kCpu;
   PostprocessOptions post;
 };
 
 // The time taken by each stage, in milliseconds, with one entry per timed frame.
 struct StageTimes {
-  std::vector<double> read;         // the decoding of the frame
-  std::vector<double> letterbox;    // letterbox()
-  std::vector<double> convert;      // to_chw()
+  std::vector<double> read;  // the decoding of the frame
+  // letterbox(); or, when the frames are prepared on the GPU, the whole preparation, in which the
+  // letterbox and the conversion are done at once (including the copying to and from the GPU)
+  std::vector<double> letterbox;
+  std::vector<double> convert;      // to_chw(); 0 when the frames are prepared on the GPU
   std::vector<double> inference;    // Backend::run()
   std::vector<double> postprocess;  // the decoding of the output, NMS and the mapping back
   // From the start of the frame's read to its boxes. In run_threaded(), the time spent waiting in
