@@ -9,6 +9,9 @@
 
 #include "ort_backend.hpp"
 #include "vbb/backend.hpp"
+#if defined(VBB_HAS_MLX)
+#include "mlx_backend.hpp"
+#endif
 
 namespace vbb {
 namespace {
@@ -31,9 +34,23 @@ constexpr std::array kOrtBackends = {
 #endif
 };
 
+// The backends in which the model is run by Apple's MLX, when MLX was found for the build.
+struct MlxConfig {
+  std::string_view name;
+  bool gpu;
+};
+#if defined(VBB_HAS_MLX)
+constexpr std::array kMlxBackends = {MlxConfig{.name = "mlx-gpu", .gpu = true},
+                                     MlxConfig{.name = "mlx-cpu", .gpu = false}};
+#else
+constexpr std::array<MlxConfig, 0> kMlxBackends{};
+#endif
+
 constexpr auto kNames = [] {
-  std::array<std::string_view, kOrtBackends.size()> names{};
-  for (std::size_t i = 0; i < names.size(); ++i) names[i] = kOrtBackends[i].name;
+  std::array<std::string_view, kOrtBackends.size() + kMlxBackends.size()> names{};
+  std::size_t i = 0;
+  for (const OrtConfig& c : kOrtBackends) names[i++] = c.name;
+  for (const MlxConfig& c : kMlxBackends) names[i++] = c.name;
   return names;
 }();
 
@@ -46,6 +63,11 @@ std::unique_ptr<Backend> make_backend(std::string_view name, const BackendOption
   for (const OrtConfig& config : kOrtBackends) {
     if (config.name == name) return make_ort_backend(options, config);
   }
+#if defined(VBB_HAS_MLX)
+  for (const MlxConfig& config : kMlxBackends) {
+    if (config.name == name) return make_mlx_backend(config.name, config.gpu);
+  }
+#endif
 
   std::string known;
   for (const std::string_view n : kNames) {

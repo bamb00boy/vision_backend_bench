@@ -11,6 +11,9 @@
 #   clang-format, clang-tidy   LLVM's wheels from PyPI, installed with uv
 #   onnxruntime                ONNX Runtime C/C++ SDK, taken from Microsoft's NuGet package
 #   opencv                     built from source: static, core/imgproc/imgcodecs/videoio only
+#   mlx                        macOS only: Apple's MLX C++ library and its compiled Metal kernels,
+#                              taken from the mlx-metal wheel on PyPI (about 180 MB unpacked);
+#                              left out with VBB_APPLE=OFF, as for a build without the Apple layer
 #
 # Homebrew, apt, pip and conda aren't used, and nothing is written outside the repository.
 # Every download is checked against the SHA-256 pinned below. On a re-run, only what is missing
@@ -36,6 +39,7 @@ CMAKE_VERSION=4.5.1
 NINJA_VERSION=1.13.2
 ORT_VERSION=1.32.0
 OPENCV_VERSION=4.14.0
+MLX_VERSION=0.32.5
 CLANG_FORMAT_VERSION=23.1.5
 CLANG_TIDY_VERSION=23.1.4
 PYTHON_VERSION="$(cat "$ROOT/.python-version")"
@@ -59,8 +63,8 @@ if [ -x /usr/bin/curl ]; then CURL=/usr/bin/curl; fi
 
 # artifact <component>: URL and SHA256 are set for this platform. The checksums are the digests
 # published by GitHub for the release assets (uv, CMake, Ninja), the SHA-256 of the NuGet package
-# after it was checked against the SHA-512 in the nuget.org catalog (ONNX Runtime), and the
-# SHA-256 of GitHub's source archive (OpenCV).
+# after it was checked against the SHA-512 in the nuget.org catalog (ONNX Runtime), the SHA-256 of
+# GitHub's source archive (OpenCV), and the SHA-256 published by PyPI for the wheel (MLX).
 artifact() {
   local gh=https://github.com
   case "$1:$PLATFORM" in
@@ -100,6 +104,11 @@ artifact() {
     opencv:*)
       URL=$gh/opencv/opencv/archive/refs/tags/$OPENCV_VERSION.tar.gz
       SHA256=ee8fb9b30eb60850431b4656447080e3737b56e45719c92b67f245950609f86e ;;
+    mlx:macos-arm64)
+      # The build for macOS 14 and later. Newer ones exist (for macOS 26 and 27), with kernels for
+      # newer chips, at nearly twice the size.
+      URL=https://files.pythonhosted.org/packages/py3/m/mlx-metal/mlx_metal-$MLX_VERSION-py3-none-macosx_14_0_arm64.whl
+      SHA256=c662c3543b9c5da2cbe121269cdf099d14447a48dac2d4d3e96965df3629c787 ;;
     *) die "no pinned download for $1 on $PLATFORM" ;;
   esac
 }
@@ -365,6 +374,28 @@ install_opencv() {
   drop_archive opencv
 }
 
+# MLX is taken from the mlx-metal wheel, in which the compiled library is published by Apple with
+# its Metal kernels (mlx.metallib, compiled in advance, so that no Metal compiler is needed here)
+# and the C++ headers. A wheel is a zip archive: only those files are unpacked, and the Python
+# packaging around them isn't used. MLX looks for mlx.metallib next to libmlx.dylib.
+install_mlx() {
+  local dest="$DEPS/mlx" stamp="mlx $MLX_VERSION (pypi mlx-metal, macosx_14_0)"
+  if current "$dest" "$stamp"; then return 0; fi
+  log "MLX $MLX_VERSION (the mlx-metal wheel from PyPI)"
+  fetch mlx
+  local t
+  t="$(scratch mlx)"
+  unzip -q "$ARCHIVE" 'mlx/include/mlx/*' 'mlx/include/metal_cpp/*' mlx/lib/libmlx.dylib \
+    mlx/lib/mlx.metallib "mlx_metal-$MLX_VERSION.dist-info/licenses/LICENSE" -d "$t/pkg"
+  mkdir -p "$t/out"
+  mv "$t/pkg/mlx/include" "$t/out/include"
+  mv "$t/pkg/mlx/lib" "$t/out/lib"
+  mv "$t/pkg/mlx_metal-$MLX_VERSION.dist-info/licenses/LICENSE" "$t/out/LICENSE"
+  printf '%s\n' "$MLX_VERSION" >"$t/out/VERSION_NUMBER"
+  place "$t/out" "$dest" "$stamp"
+  drop_archive mlx
+}
+
 # check_opencv <prefix>: a three-line project is configured against the install, the way it is
 # found by vbb's CMakeLists.txt. This fails if anything that wasn't installed is referred to by
 # OpenCV's CMake files.
@@ -402,6 +433,7 @@ main() {
   relink_python
   install_onnxruntime
   install_opencv
+  if [ "$PLATFORM" = macos-arm64 ] && [ "${VBB_APPLE:-ON}" != OFF ]; then install_mlx; fi
   rm -rf "$DEPS/tmp"
   write_manifest
   log "done. Installed in deps/:"

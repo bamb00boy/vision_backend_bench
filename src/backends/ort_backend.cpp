@@ -100,6 +100,7 @@ class OrtBackend final : public Backend {
 
   [[nodiscard]] std::string_view name() const override { return config_.name; }
   [[nodiscard]] std::string notes() const override { return notes_; }
+  [[nodiscard]] int cpu_threads() const override { return threads_; }
 
   void load(const std::filesystem::path& model) override {
     // Checked first because ONNX Runtime's own message for a missing file is less clear.

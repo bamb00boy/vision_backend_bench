@@ -189,8 +189,8 @@ TEST(Golden, TheWholeChainMatchesYolox) {
 #if defined(VBB_HAS_APPLE)
 namespace {
 
-// How closely a Core ML backend is expected to agree with YOLOX's reference.
-struct CoreMLCase {
+// How closely a backend of the Apple layer is expected to agree with YOLOX's reference.
+struct BackendCase {
   const char* backend;
   float max_output_diff;  // the largest difference allowed in any of the model's raw outputs
   float min_iou;          // the overlap with YOLOX's box needed for a box to count as the same
@@ -240,7 +240,13 @@ void expect_similar_boxes(std::vector<vbb::Detection> found, std::vector<vbb::De
   }
 }
 
-class GoldenCoreML : public ::testing::TestWithParam<CoreMLCase> {};
+class GoldenBackend : public ::testing::TestWithParam<BackendCase> {};
+
+std::string case_name(const ::testing::TestParamInfo<BackendCase>& info) {
+  std::string name = info.param.backend;
+  std::ranges::replace(name, '-', '_');
+  return name;
+}
 
 // The tolerances were set from what was measured on an M1 Pro, with room to spare. In 32-bit floats
 // (the MLProgram format, on the CPU and the GPU), every raw output was within 0.0002 of the
@@ -250,22 +256,28 @@ class GoldenCoreML : public ::testing::TestWithParam<CoreMLCase> {};
 // and one box with a score of 0.3002 was kept that had just been left out by YOLOX, so the boxes
 // within 0.02 of the threshold aren't compared.
 INSTANTIATE_TEST_SUITE_P(
-    Ort, GoldenCoreML,
-    ::testing::Values(CoreMLCase{"ort-coreml-cpu", 1e-3f, 0.999f, 1e-3f, 1e-3f},
-                      CoreMLCase{"ort-coreml-gpu", 1e-3f, 0.999f, 1e-3f, 1e-3f},
-                      CoreMLCase{"ort-coreml-ane", 1.0f, 0.98f, 0.02f, 0.02f},
-                      CoreMLCase{"ort-coreml-all", 1.0f, 0.98f, 0.02f, 0.02f}),
-    [](const ::testing::TestParamInfo<CoreMLCase>& info) {
-      std::string name = info.param.backend;
-      std::ranges::replace(name, '-', '_');
-      return name;
-    });
+    CoreML, GoldenBackend,
+    ::testing::Values(BackendCase{"ort-coreml-cpu", 1e-3f, 0.999f, 1e-3f, 1e-3f},
+                      BackendCase{"ort-coreml-gpu", 1e-3f, 0.999f, 1e-3f, 1e-3f},
+                      BackendCase{"ort-coreml-ane", 1.0f, 0.98f, 0.02f, 0.02f},
+                      BackendCase{"ort-coreml-all", 1.0f, 0.98f, 0.02f, 0.02f}),
+    case_name);
+
+// MLX computes in 32-bit floats too: every raw output was within 0.00008 of the reference (0.000062
+// on the GPU, 0.000076 on the CPU), and the boxes were overlapped by more than 0.99999, so the same
+// tolerances as for Core ML in 32-bit floats are used.
+#if defined(VBB_HAS_MLX)
+INSTANTIATE_TEST_SUITE_P(MLX, GoldenBackend,
+                         ::testing::Values(BackendCase{"mlx-gpu", 1e-3f, 0.999f, 1e-3f, 1e-3f},
+                                           BackendCase{"mlx-cpu", 1e-3f, 0.999f, 1e-3f, 1e-3f}),
+                         case_name);
+#endif
 
 }  // namespace
 
-TEST_P(GoldenCoreML, MatchesYolox) {
+TEST_P(GoldenBackend, MatchesYolox) {
   if (!have_golden()) GTEST_SKIP() << "the reference is made by scripts/make_golden.py";
-  const CoreMLCase& c = GetParam();
+  const BackendCase& c = GetParam();
   const std::unique_ptr<vbb::Backend> backend = vbb::make_backend(c.backend, {.threads = 1});
   backend->load(std::filesystem::path(VBB_MODELS_DIR) / "yolox_nano.onnx");
   const std::vector<float> input = read_floats(golden("input.bin"));

@@ -104,10 +104,12 @@ int model_run(const vbb::Options& opt) {
   const std::array<std::int64_t, 4> shape = backend->input_shape();
 
   print_video(opt, reader);
-  std::printf("model:  %s (input %lldx%lldx%lldx%lld), run by %s with %d thread(s)\n",
-              opt.model.c_str(), static_cast<long long>(shape[0]), static_cast<long long>(shape[1]),
+  std::printf("model:  %s (input %lldx%lldx%lldx%lld), run by %s", opt.model.c_str(),
+              static_cast<long long>(shape[0]), static_cast<long long>(shape[1]),
               static_cast<long long>(shape[2]), static_cast<long long>(shape[3]),
-              std::string(backend->name()).c_str(), opt.threads);
+              std::string(backend->name()).c_str());
+  if (backend->cpu_threads() > 0) std::printf(" with %d thread(s)", backend->cpu_threads());
+  std::printf("\n");
   const std::string notes = backend->notes();
   if (!notes.empty()) std::printf("        %s\n", notes.c_str());
 
@@ -173,7 +175,7 @@ int model_run(const vbb::Options& opt) {
     info.model = opt.model.string();
     info.backend = std::string(backend->name());
     info.backend_notes = notes;
-    info.threads = opt.threads;
+    info.threads = backend->cpu_threads();
     info.input_shape = shape;
     info.load_ms = load_ms;
     info.pipeline = opt.sequential ? "sequential" : "threaded";

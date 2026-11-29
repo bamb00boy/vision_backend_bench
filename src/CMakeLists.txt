@@ -5,6 +5,7 @@ add_library(vbb
   backends/registry.cpp
   coco.cpp
   draw.cpp
+  onnx_model.cpp
   options.cpp
   pipeline.cpp
   postprocess.cpp
@@ -20,6 +21,9 @@ target_compile_options(vbb PRIVATE -Wall -Wextra -Wpedantic)
 
 if(VBB_APPLE)
   target_compile_definitions(vbb PUBLIC VBB_HAS_APPLE=1)
-  # The Apple backends (Core ML, MPSGraph, Metal kernels) and the .metallib build step are added
-  # here.
+  if(MLX_FOUND)
+    target_sources(vbb PRIVATE backends/mlx_backend.cpp)
+    target_link_libraries(vbb PRIVATE MLX::MLX)
+    target_compile_definitions(vbb PUBLIC VBB_HAS_MLX=1)
+  endif()
 endif()

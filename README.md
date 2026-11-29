@@ -4,12 +4,12 @@
 
 In this C++20 program, a video is read, an object detector is run on every frame, and the time
 and energy taken by each stage are recorded. The same frames are run on interchangeable backends
-(ONNX Runtime, Core ML, MPSGraph, Metal), so that the backends can be compared.
+(ONNX Runtime, Core ML and Apple's MLX), so that the backends can be compared.
 
 ## Build
 
 ```bash
-./scripts/bootstrap.sh     # once: CMake, Ninja, uv, clang tools, ONNX Runtime, OpenCV -> deps/
+./scripts/bootstrap.sh     # once: CMake, Ninja, uv, clang tools, ONNX Runtime, OpenCV, MLX -> deps/
 source scripts/env.sh      # in every new shell: deps/bin is put first on PATH
 cmake --preset release && cmake --build --preset release && ctest --preset release
 ```
@@ -17,7 +17,9 @@ cmake --preset release && cmake --build --preset release && ctest --preset relea
 Only a C/C++ compiler is needed outside the repository: Xcode (or its Command Line Tools) on
 macOS, `build-essential` on Linux. Everything else is installed into `deps/`, at the versions and
 SHA-256 checksums pinned in [scripts/bootstrap.sh](scripts/bootstrap.sh), and what is installed
-is listed in `deps/MANIFEST.txt`. All of it is removed with `rm -rf deps build .venv`.
+is listed in `deps/MANIFEST.txt`. Apple's MLX (about 180 MB) is installed on macOS only, and is
+left out with `VBB_APPLE=OFF ./scripts/bootstrap.sh`. All of it is removed with
+`rm -rf deps build .venv`.
 
 ## Run
 
@@ -100,8 +102,11 @@ The engine by which the model is run is chosen with `--backend`:
 | `ort-coreml-gpu` | Core ML, through ONNX Runtime | the GPU | 32-bit |
 | `ort-coreml-ane` | Core ML, through ONNX Runtime | the Neural Engine | 16-bit |
 | `ort-coreml-all` | Core ML, through ONNX Runtime | Core ML's choice | 16-bit |
+| `mlx-gpu` | Apple's MLX | the GPU | 32-bit |
+| `mlx-cpu` | Apple's MLX | the CPU | 32-bit |
 
-The Core ML backends are built with the Apple layer (`-DVBB_APPLE=ON`, the default on macOS).
+The Core ML and MLX backends are built with the Apple layer (`-DVBB_APPLE=ON`, the default on
+macOS).
 Core ML is reached through ONNX Runtime's Core ML execution provider, by which the ONNX model is
 converted for Core ML when it's loaded. How much of the model is taken by Core ML is printed by
 vbb: 361 of the 362 nodes for the CPU and the GPU, and 359 for the Neural Engine. Core ML programs
@@ -110,7 +115,18 @@ back to the CPU for them, as was confirmed with Core ML's compute plan), so the 
 NeuralNetwork format, which is run in 16-bit floats, is used for the Neural Engine and for
 `ort-coreml-all`.
 
-These were measured on an Apple M1 Pro, over 600 frames, with 2 CPU threads (single runs):
+ONNX models can't be read by MLX, so for the MLX backends the ONNX file is read by vbb's own reader
+(in [src/onnx_model.cpp](src/onnx_model.cpp), without the ONNX or protobuf libraries), and each node
+of the graph is carried out with MLX's operations. Only the operations found in YOLOX's models are
+supported (Conv, Sigmoid, Mul, Add, Concat, MaxPool, Resize, Slice, Reshape and Transpose); a model
+with any other is refused when it's loaded. The whole graph is compiled by MLX into one function,
+for which GPU kernels are made on the very first run (about 5 s); later runs were found to be
+started in under 0.1 s.
+MLX is taken from Apple's `mlx-metal` package on PyPI, in which its Metal kernels are compiled in
+advance, so no Metal compiler is needed.
+
+These were measured on an Apple M1 Pro, over 600 frames, with 2 CPU threads for ONNX Runtime
+(single runs):
 
 | Backend | Load | Inference (p50) | Threaded | Sequential |
 |---|---:|---:|---:|---:|
@@ -119,13 +135,15 @@ These were measured on an Apple M1 Pro, over 600 frames, with 2 CPU threads (sin
 | `ort-coreml-gpu` | 0.35 s | 8.2 ms | 125.3 fps | 106.6 fps |
 | `ort-coreml-ane` | 2.0 s | 8.4 ms | 109.9 fps | 105.1 fps |
 | `ort-coreml-all` | 2.0 s | 8.4 ms | 119.0 fps | 104.9 fps |
+| `mlx-gpu` | 0.1 s | 5.7 ms | 161.1 fps | 119.3 fps |
+| `mlx-cpu` | 0.05 s | 81.5 ms | 12.1 fps | 12.0 fps |
 
-- The model was run fastest on the GPU: in half the time taken by ONNX Runtime on the CPU, and in
-  full 32-bit precision.
+- The model was run fastest by MLX on the GPU, in 30% less time than by Core ML on the GPU, and
+  in full 32-bit precision. On the CPU, MLX was the slowest by far.
 - No time was saved on the Neural Engine over the GPU with this model. Instead, 2 s were spent at
   load on compiling it for the Neural Engine, and its results were rounded to 16 bits.
-- More is gained from the threaded pipeline when the model is faster: 18% on the GPU, against 4%
-  on the CPU.
+- More is gained from the threaded pipeline when the model is faster: 35% with MLX on the GPU and
+  18% with Core ML on the GPU, against 4% on the CPU.
 
 ## Correctness
 
@@ -147,7 +165,8 @@ The Core ML backends are compared with the same reference. In 32-bit floats (on 
 GPU), every raw output was within 0.0002 of YOLOX's. In 16-bit floats (on the Neural Engine), the
 same 10 boxes were found, with an overlap of at least 0.992 with YOLOX's and scores within 0.01;
 one more box was kept, with a score of 0.3002, only just above the threshold of 0.3, where YOLOX's
-own score for it fell just below.
+own score for it fell just below. In the MLX backends, in which 32-bit floats are used too, every
+raw output was within 0.00008 of YOLOX's, on the GPU and on the CPU.
 
 ## Benchmarks
 

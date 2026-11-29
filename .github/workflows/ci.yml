@@ -19,6 +19,8 @@ jobs:
           key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap.sh', '.python-version') }}
           restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
       - run: ./scripts/bootstrap.sh
+        env:
+          VBB_APPLE: "OFF"   # the Apple layer isn't built here, so MLX isn't installed
       - run: ./scripts/get_models.sh   # the model is needed by the backend tests (3.5 MB)
       - run: echo "$GITHUB_WORKSPACE/deps/bin" >> "$GITHUB_PATH"
       - run: cmake --preset release -DVBB_APPLE=OFF   # hosted runners can't be relied on for GPU tests

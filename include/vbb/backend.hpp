@@ -41,6 +41,10 @@ class Backend {
   // Remarks on how the model is run, known once it's loaded, such as how much of it is taken by
   // Core ML; empty when there are none.
   [[nodiscard]] virtual std::string notes() const { return {}; }
+
+  // The number of CPU threads given to the engine, or 0 for an engine to which no thread count is
+  // given (as for MLX, in which its threads are chosen by itself).
+  [[nodiscard]] virtual int cpu_threads() const { return 0; }
 };
 
 // The backend called `name`, with no model loaded yet. std::invalid_argument is thrown for an

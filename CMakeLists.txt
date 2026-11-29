@@ -45,6 +45,19 @@ endif()
 message(STATUS "OpenCV ${OpenCV_VERSION}: ${OpenCV_DIR}")
 message(STATUS "ONNX Runtime ${ONNXRuntime_VERSION}: ${ONNXRuntime_LIBRARY}")
 
+# With the Apple layer, MLX is also looked for in deps/ (macOS only). The MLX backends are left out
+# of a build in which it isn't found.
+if(VBB_APPLE)
+  set(MLX_ROOT "${VBB_DEPS_DIR}/mlx" CACHE PATH "MLX C++ library")
+  find_package(MLX QUIET)                   # cmake/FindMLX.cmake
+  if(MLX_FOUND)
+    message(STATUS "MLX ${MLX_VERSION}: ${MLX_LIBRARY}")
+  else()
+    message(STATUS "MLX wasn't found in ${MLX_ROOT}, so the MLX backends are left out; "
+                   "it's installed by ./scripts/bootstrap.sh")
+  endif()
+endif()
+
 include(FetchContent)
 add_subdirectory(src)
 add_subdirectory(apps)
