@@ -165,7 +165,8 @@ and Transpose); a model with any other is refused when it's loaded.
 ## Energy
 
 Two energies are measured. vbb's own energy on the CPU, as accounted to its threads by macOS, is
-measured in every run, without anything else being needed (it's printed, as above). The energy of
+measured in every run, without anything else being needed (it's printed, as above), except in a
+virtual machine, where no energy is accounted to processes by macOS. The energy of
 the whole chip, its CPU, GPU and Neural Engine, is read from a log written by macOS's
 `powermetrics`, which is run with sudo, in another terminal, while vbb runs:
 

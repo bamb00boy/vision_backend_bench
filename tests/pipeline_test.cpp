@@ -20,6 +20,7 @@
 #include <opencv2/videoio.hpp>
 
 #include "vbb/backend.hpp"
+#include "vbb/energy.hpp"
 
 namespace {
 
@@ -156,12 +157,10 @@ TEST_P(Pipeline, RecordsWhenTheTimedFramesWereRunAndTheEnergyUsed) {
   EXPECT_LT(r.start_unix_s, r.end_unix_s);
   EXPECT_LE(r.end_unix_s, after);
   EXPECT_NEAR(r.end_unix_s - r.start_unix_s, r.wall_ms / 1000.0, 0.01);
-#if defined(__APPLE__)
-  EXPECT_TRUE(r.energy_known);
-  EXPECT_GE(r.cpu_energy_j, 0.0);
-#else
-  EXPECT_FALSE(r.energy_known);
-#endif
+  // The energy is recorded wherever macOS accounts it to processes: not on other systems, nor in
+  // a virtual machine, such as GitHub's Mac runners.
+  EXPECT_EQ(r.energy_known, vbb::process_energy().known);
+  if (r.energy_known) EXPECT_GE(r.cpu_energy_j, 0.0);
 }
 
 TEST_P(Pipeline, FindsTheBoxesInFrameCoordinates) {
