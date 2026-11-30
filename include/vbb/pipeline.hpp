@@ -52,6 +52,14 @@ struct RunResult {
   double wall_ms = 0.0;
   StageTimes ms;
   std::vector<std::vector<Detection>> detections;  // the boxes of each timed frame
+  // What macOS accounted to this process over the same time as wall_ms (see ProcessEnergy): the
+  // energy of its threads on the CPU. It's 0, and energy_known is false, where it isn't known.
+  bool energy_known = false;
+  double cpu_energy_j = 0.0;
+  // When that time began and ended by the system's clock, in seconds since 1970, so that other
+  // measurements of it, such as the chip's power logged by powermetrics, can be matched to it.
+  double start_unix_s = 0.0;
+  double end_unix_s = 0.0;
 
   // Timed frames finished per second, by the wall clock: the throughput.
   [[nodiscard]] double fps() const {

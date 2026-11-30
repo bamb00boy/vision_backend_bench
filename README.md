@@ -34,39 +34,42 @@ Every frame is read, letterboxed, converted, run through the model and post-proc
 of these stages is timed. By default, each stage is run on a thread of its own, so that different
 frames are worked on at the same time, and the stages are linked by queues of 4 frames. 30
 warm-up frames are run first, then 600 are timed. Only 594 frames are contained in the test clip,
-so with `--loop` it is restarted from the beginning when it ends. On an Apple M1 Pro:
+so with `--loop` it is restarted from the beginning when it ends. On an Apple M1 Pro, plugged in,
+with Low Power Mode off:
 
 ```
 video:  samples/clip_1080p.mp4 (1920x1080, 30.00 fps, decoded by AVFOUNDATION)
 model:  models/yolox_nano.onnx (input 1x3x416x416), run by ort-cpu with 2 thread(s)
 run:    threaded: each stage on a thread of its own, 4 frame(s) per queue
-load:   154.7 ms for the model, 27.9 ms for its first run
+load:   32.5 ms for the model, 21.9 ms for its first run
 frames: 600 timed, after 30 warm-up, with the video restarted 1 time(s)
 
 stage          p50 ms   p95 ms  mean ms
-read            0.648    1.082    0.762
-letterbox       0.472    0.520    0.485
-convert         0.068    0.085    0.069
-inference      16.736   17.731   16.799
-postprocess     0.054    0.084    0.057
-latency       184.660  190.071  184.830
+read            0.579    0.738    0.658
+letterbox       0.395    0.471    0.412
+convert         0.051    0.081    0.060
+inference      13.472   14.289   13.469
+postprocess     0.046    0.069    0.049
+latency       148.070  152.235  148.211
 (the latency is counted from the start of a frame's read to its boxes, so the
  time spent waiting in the queues is included)
 
-speed:  59.5 frames per second, by the wall clock; 12.1 boxes per frame
+speed:  74.2 frames per second, by the wall clock; 12.1 boxes per frame
+energy: vbb's own threads: 122.09 mJ of CPU energy per frame, as accounted by macOS
 ```
 
 With `--sequential`, each frame is instead taken through every stage before the next one is read.
-These runs were made one after another on the M1 Pro, with 2 threads for ONNX Runtime:
+These runs were made in turn on the M1 Pro, three of each, with 2 threads for ONNX Runtime (the
+medians are given):
 
 | Pipeline | Throughput | Latency (p50) |
 |---|---:|---:|
-| sequential | 55.9 fps | 17.8 ms |
-| threaded, queues of 4 frames (the default) | 59.5 fps | 184.7 ms |
-| threaded, queues of 1 frame (`--queue 1`) | 59.4 fps | 84.0 ms |
+| sequential | 68.8 fps | 14.4 ms |
+| threaded, queues of 4 frames (the default) | 74.2 fps | 148.1 ms |
+| threaded, queues of 1 frame (`--queue 1`) | 74.3 fps | 67.3 ms |
 
 The same boxes are found by both pipelines. The throughput of the threaded one is set by its
-slowest stage, the model: at 16.8 ms per frame, no more than 59.5 frames per second can be
+slowest stage, the model: at 13.5 ms per frame, no more than 74 frames per second can be
 finished, and that rate is reached, because the other stages are hidden behind the model. Its
 latency is higher because the video is read as fast as it can be decoded, so the queues ahead of
 the model are kept full, and each frame waits behind those already queued. With smaller queues,
@@ -77,12 +80,15 @@ the latency is lowered and the throughput is unchanged.
   10.5 ms), and about 90 frames per second were reached by the threaded pipeline. With 8 threads,
   inference was slowed to 13.2 ms: the work was also given to the two slower efficiency cores, and
   each step was held up by them. These are single runs, between which differences of up to 10%
-  were seen.
+  were seen, made most likely with Low Power Mode on (see
+  [docs/results.md](docs/results.md#low-power-mode)).
 - With `--queue N`, the number of frames held by each queue is set.
 - With `--prepare gpu`, the frames are prepared for the model on the GPU instead, by vbb's own
   Metal kernel, in builds with the Apple layer (see [GPU kernels](#gpu-kernels)).
-- With `--json FILE`, the settings, every frame's times and their summary, and the throughput are
-  written to FILE.
+- With `--power-log FILE`, the energy used by the chip's CPU, GPU and Neural Engine is measured as
+  well, from a log written to FILE by powermetrics meanwhile (see [Energy](#energy)).
+- With `--json FILE`, the settings, every frame's times and their summary, the throughput and the
+  energy are written to FILE.
 - With `--draw FILE`, a copy of the video is written with the boxes drawn on. The encoding isn't
   timed, but the reading is slowed by it, so it's best left off when the times are wanted.
 - With `--dry-run`, only the reading of the video is timed, and no model is needed.
@@ -113,16 +119,25 @@ execution provider when it's loaded, and how much of it is taken by Core ML is p
 of the 362 nodes for the CPU and the GPU, and 359 for the Neural Engine. Core ML programs are made
 by ONNX Runtime in 32-bit floats, which can't be run by the Neural Engine (Core ML falls back to the
 CPU for them), so the older NeuralNetwork format, which is run in 16-bit floats, is used for `-ane`
-and `-all`.
+and `-all`. ONNX Runtime's worker threads, which are left with little to do while Core ML runs the
+model, were found to spin as they waited, each on a core of its own; for these backends, they're
+made to wait without spinning, by which the inference on the Neural Engine was brought from
+8.4 ms to about 5 ms, and vbb's CPU energy per frame was almost halved (see
+[docs/results.md](docs/results.md#onnx-runtimes-spinning-threads)).
 
 **Core ML itself.** The `coreml-*` backends are written in Objective-C++, and are given a Core ML
 model, which is made from the ONNX model by [scripts/export_coreml.py](scripts/export_coreml.py)
-with coremltools, in three forms: an ML Program (Core ML's current format) in 32-bit floats and in
-16-bit floats, and a NeuralNetwork model.
+with coremltools, in five forms: an ML Program (Core ML's current format) in 32-bit floats and in
+16-bit floats, a NeuralNetwork model, and the last two again, rewritten for the Neural Engine. Two
+parts of YOLOX are left to the CPU by the Neural Engine: the slices of its first layer, Focus, and
+its two larger max-pools. In the rewritten models, they're written as operations that it runs
+(one 6×6 convolution of stride 2, and chains of 5×5 max-pools), by which the same numbers are
+computed, and the model was run on the Neural Engine 2 to 3 times as fast, for a third to a fifth
+of the energy (see [docs/results.md](docs/results.md#the-neural-engines-fallback)).
 
 ```bash
-python scripts/export_coreml.py   # -> models/yolox_nano_fp32.mlpackage, yolox_nano_fp16.mlpackage, yolox_nano_nn.mlmodel
-./build/release/apps/vbb --video samples/clip_1080p.mp4 --model models/yolox_nano_nn.mlmodel \
+python scripts/export_coreml.py   # -> models/yolox_nano_{fp32,fp16,fp16_ane}.mlpackage, yolox_nano_{nn,nn_ane}.mlmodel
+./build/release/apps/vbb --video samples/clip_1080p.mp4 --model models/yolox_nano_nn_ane.mlmodel \
   --backend coreml-ane --loop
 ```
 
@@ -147,49 +162,86 @@ and Transpose); a model with any other is refused when it's loaded.
   Apple's `mlx-metal` package on PyPI, in which its Metal kernels are compiled in advance, so no
   Metal compiler is needed.
 
-These were measured on an Apple M1 Pro with macOS 27, over 600 frames, with 2 CPU threads for ONNX
-Runtime. The load and inference times and the threaded throughput are the medians of three runs,
-made in turn in one session; the sequential throughput is from one run (and for `mlx-cpu`, all of
-its figures are from one earlier run).
+## Energy
 
-| Backend | Model | Load | Inference (p50) | Threaded | Sequential |
-|---|---|---:|---:|---:|---:|
-| `ort-cpu` | ONNX | 0.05 s | 16.8 ms | 59.3 fps | 55.7 fps |
-| `ort-coreml-cpu` | ONNX | 0.32 s | 15.6 ms | 61.9 fps | 59.8 fps |
-| `ort-coreml-gpu` | ONNX | 0.36 s | 8.2 ms | 119.7 fps | 106.8 fps |
-| `ort-coreml-ane` | ONNX | 2.1 s | 8.7 ms | 112.5 fps | 103.7 fps |
-| `ort-coreml-all` | ONNX | 2.1 s | 8.7 ms | 114.0 fps | 103.9 fps |
-| `coreml-cpu` | ML Program, 32-bit | 0.23 s | 16.4 ms | 60.4 fps | 57.8 fps |
-| `coreml-gpu` | ML Program, 32-bit | 0.27 s | 8.0 ms | 123.0 fps | 109.3 fps |
-| `coreml-gpu` | ML Program, 16-bit | 0.27 s | 7.2 ms | 138.1 fps | 120.1 fps |
-| `coreml-ane` | ML Program, 16-bit | 1.0 s | 7.5 ms | 123.1 fps | 114.8 fps |
-| `coreml-all` | ML Program, 16-bit | 1.1 s | 7.5 ms | 132.3 fps | 113.3 fps |
-| `coreml-cpu` | NeuralNetwork | 0.08 s | 16.9 ms | 58.5 fps | 54.7 fps |
-| `coreml-gpu` | NeuralNetwork | 0.15 s | 6.5 to 12.0 ms | 84 to 128 fps | 138.3 fps |
-| `coreml-ane` | NeuralNetwork | 2.0 s | 5.7 ms | 172.5 fps | 143.8 fps |
-| `coreml-all` | NeuralNetwork | 2.0 s | 4.6 ms | 183.7 fps | 106.3 fps |
-| `mpsgraph` | ONNX | 0.05 s | 5.4 ms | 175.5 fps | 114.2 fps |
-| `mlx-gpu` | ONNX | 0.05 s | 5.5 ms | 167.7 fps | 105.7 fps |
-| `mlx-cpu` | ONNX | 0.05 s | 81.5 ms | 12.1 fps | 12.0 fps |
+Two energies are measured. vbb's own energy on the CPU, as accounted to its threads by macOS, is
+measured in every run, without anything else being needed (it's printed, as above). The energy of
+the whole chip, its CPU, GPU and Neural Engine, is read from a log written by macOS's
+`powermetrics`, which is run with sudo, in another terminal, while vbb runs:
 
-- The model was run fastest by Core ML itself, with the NeuralNetwork model, on the Neural Engine
-  and the GPU together (`coreml-all`, 4.6 ms; the 8 layers that are left out by the Neural Engine
-  are given to the GPU instead of the CPU), then by MPSGraph and MLX on the GPU (5.4 and 5.5 ms),
-  and by Core ML on the Neural Engine alone (5.7 ms). Of these, only MPSGraph and MLX compute in
-  32-bit floats.
-- Through ONNX Runtime, nothing was gained on the Neural Engine (8.7 ms). The same computation, with
-  the same output bit for bit, was run in 5.7 ms by Core ML itself; where the other 3 ms are spent
-  through ONNX Runtime wasn't investigated.
-- With an ML Program in 16-bit floats, the Neural Engine was slower (7.5 ms) and less precise
-  (see Correctness) than with the NeuralNetwork format. An ML Program in 32-bit floats isn't run by
-  the Neural Engine at all: everything is planned for the CPU by Core ML, as is printed by vbb.
-- More is gained from the threaded pipeline when the model is faster: 54% with MPSGraph, 59% with
-  MLX, 20% with Core ML on the Neural Engine and 12% with Core ML on the GPU, against 6% on the CPU.
-  In the sequential pipeline, 40 to 60% more time per inference was taken by MPSGraph, MLX and
-  `coreml-all` than in the threaded one, but not by Core ML's GPU and Neural Engine paths; the cause
-  wasn't investigated.
-- The times varied from run to run, by up to 10% in most cases, but by much more for the
-  NeuralNetwork model on the GPU (6.5 ms in one run, 12.0 ms in the other two).
+```bash
+sudo powermetrics --samplers cpu_power,gpu_power,ane_power -i 100 -b 1 -o results/raw/powermetrics.txt
+./build/release/apps/vbb --video samples/clip_1080p.mp4 --model models/yolox_nano_nn_ane.mlmodel \
+  --backend coreml-ane --loop --power-log results/raw/powermetrics.txt
+```
+
+With `--power-log`, vbb waits for 7 s before the model is loaded, and the chip's idle power is
+measured over the last 5 s of the wait. After the run, the energy per frame above the idle power
+is printed for each of the CPU, the GPU and the Neural Engine, so that the power drawn by the rest
+of the system is taken out, as far as it's the same while vbb runs as while it waits. The times of
+powermetrics' samples are given only to the second; how they're matched to vbb's own, to within a
+millisecond, is described in [src/powermetrics.cpp](src/powermetrics.cpp).
+
+Every backend with every model, in both pipelines, three times over, is run by
+[scripts/measure.sh](scripts/measure.sh) (in about 45 minutes), while powermetrics writes its log.
+The runs are summarised as Markdown tables by `vbb-results`, by which the chip's energy is worked
+out again from the whole log:
+
+```bash
+./scripts/measure.sh    # with powermetrics started first, as above; the options are listed by --help
+./build/release/apps/vbb-results --power-log results/raw/powermetrics.txt results/raw/m8/<session>/*.json
+```
+
+## Results
+
+These were measured on an Apple M1 Pro with macOS 27.2.1, plugged in, with Low Power Mode off, by
+`scripts/measure.sh`, with 2 CPU threads for ONNX Runtime. The figures are the medians of three
+runs of 600 frames; the inference time and the energy (the chip's, above its idle power, per frame)
+are those of the threaded pipeline. How they were measured, how far they can be trusted, and every
+figure (with each stage's times, and the spread of the runs) are given in
+[docs/results.md](docs/results.md).
+
+| Backend | Model | Load | Inference (p50) | Threaded | Sequential | Energy per frame |
+|---|---|---:|---:|---:|---:|---:|
+| `ort-cpu` | ONNX | 0.13 s | 13.6 ms | 74 fps | 70 fps | 144 mJ |
+| `ort-coreml-cpu` | ONNX | 0.31 s | 12.8 ms | 78 fps | 72 fps | 77 mJ |
+| `ort-coreml-gpu` | ONNX | 0.30 s | 8.0 ms | 124 fps | 115 fps | 21 mJ |
+| `ort-coreml-ane` | ONNX | 1.8 s | 4.5 ms | 212 fps | 184 fps | 47 mJ |
+| `ort-coreml-all` | ONNX | 1.6 s | 4.6 ms | 212 fps | 179 fps | 47 mJ |
+| `coreml-cpu` | ML Program, 32-bit | 0.19 s | 13.5 ms | 73 fps | 70 fps | 84 mJ |
+| `coreml-gpu` | ML Program, 32-bit | 0.22 s | 5.6 ms | 173 fps | 115 fps | 19 mJ |
+| `coreml-gpu` | ML Program, 16-bit | 0.23 s | 5.6 ms | 175 fps | 127 fps | 22 mJ |
+| `coreml-ane` | ML Program, 16-bit | 0.84 s | 6.2 ms | 160 fps | 140 fps | 27 mJ |
+| `coreml-all` | ML Program, 16-bit | 0.82 s | 6.2 ms | 160 fps | 138 fps | 25 mJ |
+| `coreml-ane` | ML Program, 16-bit, rewritten | 0.77 s | 1.9 ms | 453 fps | 358 fps | 8 mJ |
+| `coreml-all` | ML Program, 16-bit, rewritten | 0.79 s | 1.9 ms | 441 fps | 349 fps | 9 mJ |
+| `coreml-cpu` | NeuralNetwork | 0.11 s | 14.0 ms | 71 fps | 65 fps | 75 mJ |
+| `coreml-gpu` | NeuralNetwork | 0.14 s | 4.8 ms | 204 fps | 166 fps | 32 mJ |
+| `coreml-ane` | NeuralNetwork | 1.7 s | 5.0 ms | 197 fps | 167 fps | 41 mJ |
+| `coreml-all` | NeuralNetwork | 1.6 s | 4.6 ms | 210 fps | 204 fps | 9 mJ |
+| `coreml-ane` | NeuralNetwork, rewritten | 1.5 s | 2.5 ms | 386 fps | 283 fps | 9 mJ |
+| `coreml-all` | NeuralNetwork, rewritten | 1.5 s | 2.5 ms | 385 fps | 291 fps | 7 mJ |
+| `mpsgraph` | ONNX | 0.09 s | 4.8 ms | 207 fps | 118 fps | 22 mJ |
+| `mlx-gpu` | ONNX | 0.07 s | 4.1 ms | 244 fps | 201 fps | 32 mJ |
+| `mlx-cpu` | ONNX | 0.05 s | 63.0 ms | 16 fps | 16 fps | 305 mJ |
+
+- The model was run fastest, and with the least energy, by Core ML on the Neural Engine, with the
+  models rewritten for it: in 1.9 ms (453 frames per second) with the 16-bit ML Program, or in
+  2.5 ms with the NeuralNetwork model, which is the more precise of the two (see
+  [Correctness](#correctness)), for 7 to 9 mJ a frame. That is less than half the energy used on
+  the GPU (19 to 32 mJ), and about a twentieth of that used by ONNX Runtime on the CPU (144 mJ).
+- Without the rewrites, most of that was lost, as parts of the model were left to the CPU. With
+  `coreml-all` and the NeuralNetwork model, those parts were given to the GPU instead, by Core ML,
+  and only 9 mJ were used. Through ONNX Runtime, by which the ONNX model is converted for Core ML,
+  the model isn't rewritten, and 47 mJ were used.
+- On the CPU, about 40% less energy was used by Core ML than by ONNX Runtime, at the same speed
+  (84 against 144 mJ, in 13.5 ms).
+- The threaded pipeline gained most where the model was run on the GPU or the Neural Engine (up
+  to 75%, with MPSGraph). At 453 frames per second, it was held back by the decoding of the video
+  (2.0 ms a frame), not by the model.
+- A setup's three runs differed by about a quarter of its median energy, on average, so
+  differences of a few millijoules between setups aren't meaningful. The chip's figures are
+  macOS's own estimates.
 
 ## Correctness
 
@@ -218,9 +270,12 @@ instead.
 | `coreml-gpu` | ML Program, 16-bit | at least 0.997 | 0.0034 |
 | `coreml-gpu` | NeuralNetwork | at least 0.994 | 0.015 |
 | `ort-coreml-ane`, `coreml-ane` | NeuralNetwork | at least 0.992 | 0.0096 |
+| `coreml-ane`, `coreml-all` | NeuralNetwork, rewritten for the Neural Engine | at least 0.992 | 0.0096 |
 | `coreml-ane` | ML Program, 16-bit | at least 0.751 | 0.063 |
+| `coreml-ane`, `coreml-all` | ML Program, 16-bit, rewritten for the Neural Engine | at least 0.751 | 0.063 |
 
-In each case, YOLOX's 10 boxes were all found. With the NeuralNetwork format on the Neural Engine,
+In each case, YOLOX's 10 boxes were all found. For the models rewritten for the Neural Engine,
+the same figures were found as for the models from which they were made. With the NeuralNetwork format on the Neural Engine,
 one more box was kept, with a score of 0.3002, only just above the threshold of 0.3, where YOLOX's
 own score for it fell just below. There, the same output was found through ONNX Runtime and from the
 model made by vbb's script, bit for bit, as it was on the GPU with the ML Program in 32-bit floats. With the ML Program in 16-bit floats, the
@@ -243,7 +298,8 @@ aspect ratio kept, and padded) and converted from interleaved 8-bit BGR (HWC) to
 rounded), so that each frame is scaled to the same size as by the reference Python code, down to
 the pixel. The conversion is written twice, as a plain loop and with Arm NEON intrinsics, and the two
 are checked against each other bit for bit in the tests. These medians of five repetitions were
-measured on an Apple M1 Pro, in a release build:
+measured on an Apple M1 Pro, in a release build, most likely with Low Power Mode on (see
+[docs/results.md](docs/results.md#low-power-mode)):
 
 | Benchmark | Median | What is measured |
 |---|---:|---|
@@ -280,6 +336,9 @@ frame, YOLOX's own input is made bit for bit, and on the test video, the same bo
 ./build/release/bench/vbb_bench --benchmark_filter='ToCHW|Prepare' \
   --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
 ```
+
+These figures, and those of the pipeline below, were measured as the Benchmarks' were, most likely
+with Low Power Mode on.
 
 | Benchmark | Median | GPU time | What is measured |
 |---|---:|---:|---|

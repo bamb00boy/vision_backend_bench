@@ -65,6 +65,15 @@ vbb::RunResult example_result() {
   return r;
 }
 
+// The chip's power while idle and while the model is run, as read from a powermetrics log.
+vbb::ChipPower example_chip() {
+  return {.known = true,
+          .log = "results/raw/powermetrics.txt",
+          .idle = {.cpu_w = 0.5, .gpu_w = 0.1, .ane_w = 0.0, .covered_s = 5.0},
+          .run = {.cpu_w = 2.5, .gpu_w = 3.1, .ane_w = 1.0, .covered_s = 0.25},
+          .uncertainty_s = 0.02};
+}
+
 }  // namespace
 
 TEST(Summarize, GivesThePercentilesMeanAndRange) {
@@ -98,11 +107,102 @@ TEST(ToJson, HoldsTheSettingsAndEveryStage) {
           R"("pipeline": {"mode": "threaded", "queue": 4, "prepare": "gpu"})",
           R"("cold_start_ms": {"load": 40.0000, "first_run": 25.5000})",
           R"("frames": {"timed": 2, "warmup": 30, "loops": 1})",
-          R"("throughput": {"wall_ms": 100.0000, "fps": 20.000})",
+          R"("throughput": {"wall_ms": 100.0000, "fps": 20.000, )",
           R"("read": {"p50": 1.0000, "p95": 1.0000, "mean": 1.5000, "min": 1.0000, "max": 2.0000)",
           R"("latency": {)",
           R"("per_frame": [1.0000, 2.0000])",
           R"("detections_per_frame": [1, 0])",
+      }) {
+    EXPECT_NE(json.find(part), std::string::npos) << "missing: " << part << "\nin:\n" << json;
+  }
+}
+
+// Samples of 100 ms from 1000 s to 1010 s: the CPU at 9 W until 1002 s, as when vbb has just
+// started, at 0.5 W until 1005 s, then at 2.5 W. Those after 1005 s were aligned less closely.
+vbb::PowerLog example_log() {
+  vbb::PowerLog log;
+  for (int i = 1; i <= 100; ++i) {
+    log.samples.push_back({.end_unix_s = 1000.0 + (0.1 * i),
+                           .seconds = 0.1,
+                           .cpu_w = i <= 20   ? 9.0
+                                    : i <= 50 ? 0.5
+                                              : 2.5,
+                           .gpu_w = 0.25,
+                           .ane_w = 0.0,
+                           .uncertainty_s = i <= 50 ? 0.0002 : 0.0005});
+  }
+  return log;
+}
+
+TEST(ChipPower, IsKnownOnlyWhenTheLogCoversTheIdleTimeAndTheRun) {
+  const vbb::PowerLog log = example_log();
+  const vbb::ChipPower chip = vbb::chip_power(log, 1000.0, 1005.0, 1006.0, 1009.0);
+  EXPECT_TRUE(chip.known);
+  EXPECT_EQ(chip.idle_from_unix_s, 1000.0);
+  EXPECT_EQ(chip.idle_to_unix_s, 1005.0);
+  // The first 2 s of the wait aren't used.
+  EXPECT_NEAR(chip.idle.cpu_w, 0.5, 1e-9);
+  EXPECT_NEAR(chip.idle.covered_s, 5.0 - vbb::kIdleSettleSeconds, 1e-9);
+  EXPECT_NEAR(chip.run.cpu_w, 2.5, 1e-9);
+  EXPECT_NEAR(chip.run.gpu_w, 0.25, 1e-9);
+  EXPECT_EQ(chip.uncertainty_s, 0.0005);  // the largest of the samples' that were used
+  // The log ends 2 s before the run does; it starts after most of the idle time; there was no
+  // idle time; the wait was too short to be used.
+  EXPECT_FALSE(vbb::chip_power(log, 1000.0, 1005.0, 1006.0, 1012.0).known);
+  EXPECT_FALSE(vbb::chip_power(log, 995.0, 1000.5, 1006.0, 1009.0).known);
+  EXPECT_FALSE(vbb::chip_power(log, 0.0, 0.0, 1006.0, 1009.0).known);
+  EXPECT_FALSE(vbb::chip_power(log, 1003.0, 1005.0, 1006.0, 1009.0).known);
+}
+
+TEST(EnergyPerFrame, IsThePowerAboveIdleTimesTheTimeOfAFrame) {
+  vbb::ChipPower chip = example_chip();
+  vbb::RunResult r = example_result();
+  r.start_unix_s = 1'764'000'000.0;
+  r.end_unix_s = 1'764'000'000.25;  // 2 frames in 0.25 s: 125 ms a frame
+  const vbb::ChipEnergy e = vbb::energy_per_frame(chip, r);
+  EXPECT_NEAR(e.cpu_mj, 250.0, 1e-9);  // (2.5 - 0.5) W x 125 ms
+  EXPECT_NEAR(e.gpu_mj, 375.0, 1e-9);
+  EXPECT_NEAR(e.ane_mj, 125.0, 1e-9);
+  EXPECT_NEAR(e.total_mj(), 750.0, 1e-9);
+  // Nothing is made up when the power or the run's times aren't known.
+  r.end_unix_s = r.start_unix_s;
+  EXPECT_EQ(vbb::energy_per_frame(chip, r).total_mj(), 0.0);
+  r.end_unix_s = 1'764'000'000.25;
+  chip.known = false;
+  EXPECT_EQ(vbb::energy_per_frame(chip, r).total_mj(), 0.0);
+}
+
+TEST(ToJson, HoldsTheEnergyOrSaysItIsntKnown) {
+  vbb::RunInfo info = example_info();
+  vbb::RunResult r = example_result();
+  std::string json = vbb::to_json(info, r);
+  EXPECT_TRUE(balanced(json)) << json;
+  EXPECT_NE(json.find(R"("energy": {"process": {"known": false, )"), std::string::npos) << json;
+  EXPECT_NE(json.find(R"("chip": {"known": false}})"), std::string::npos) << json;
+  // When the idle time was measured, it's kept even if the log couldn't be read.
+  info.chip.idle_from_unix_s = 1'763'999'990.0;
+  info.chip.idle_to_unix_s = 1'763'999'995.0;
+  json = vbb::to_json(info, r);
+  EXPECT_NE(json.find(R"("chip": {"known": false, "idle_from_unix_s": 1763999990.000, )"
+                      R"("idle_to_unix_s": 1763999995.000}})"),
+            std::string::npos)
+      << json;
+
+  r.energy_known = true;
+  r.cpu_energy_j = 0.5;  // over 2 frames
+  r.start_unix_s = 1'764'000'000.0;
+  r.end_unix_s = 1'764'000'000.25;
+  info.chip = example_chip();
+  json = vbb::to_json(info, r);
+  EXPECT_TRUE(balanced(json)) << json;
+  for (
+      const char* part : {
+          R"("start_unix_s": 1764000000.000, "end_unix_s": 1764000000.250})",
+          R"("process": {"known": true, "cpu_j": 0.5000, "cpu_mj_per_frame": 250.0000})",
+          R"("chip": {"known": true, "log": "results/raw/powermetrics.txt", "uncertainty_s": 0.0200)",
+          R"("idle_w": {"cpu": 0.5000, "gpu": 0.1000, "ane": 0.0000, "covered_s": 5.0000})",
+          R"("run_w": {"cpu": 2.5000, "gpu": 3.1000, "ane": 1.0000, "covered_s": 0.2500})",
+          R"("mj_per_frame_above_idle": {"cpu": 250.0000, "gpu": 375.0000, "ane": 125.0000, "total": 750.0000}}})",
       }) {
     EXPECT_NE(json.find(part), std::string::npos) << "missing: " << part << "\nin:\n" << json;
   }

@@ -329,7 +329,11 @@ INSTANTIATE_TEST_SUITE_P(
         BackendCase{"coreml-cpu", 1e-3f, 0.999f, 1e-3f, 1e-3f, "yolox_nano_nn.mlmodel"},
         BackendCase{"coreml-gpu", 1.0f, 0.98f, 0.02f, 0.02f, "yolox_nano_nn.mlmodel"},
         BackendCase{"coreml-ane", 1.0f, 0.98f, 0.02f, 0.02f, "yolox_nano_nn.mlmodel"},
-        BackendCase{"coreml-all", 1.0f, 0.98f, 0.02f, 0.02f, "yolox_nano_nn.mlmodel"}),
+        BackendCase{"coreml-all", 1.0f, 0.98f, 0.02f, 0.02f, "yolox_nano_nn.mlmodel"},
+        BackendCase{"coreml-ane", 1.0f, 0.98f, 0.02f, 0.02f, "yolox_nano_nn_ane.mlmodel"},
+        BackendCase{"coreml-all", 1.0f, 0.98f, 0.02f, 0.02f, "yolox_nano_nn_ane.mlmodel"},
+        BackendCase{"coreml-ane", 4.0f, 0.7f, 0.1f, 0.07f, "yolox_nano_fp16_ane.mlpackage"},
+        BackendCase{"coreml-all", 4.0f, 0.7f, 0.1f, 0.07f, "yolox_nano_fp16_ane.mlpackage"}),
     case_name);
 
 }  // namespace

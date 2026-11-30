@@ -46,11 +46,12 @@ TEST(Options, ReadsLoop) { EXPECT_TRUE(parse({"--video", "v.mp4", "--dry-run", "
 
 TEST(Options, ReadsEveryOption) {
   const vbb::Options o =
-      parse({"--video",      "v.mp4",     "--model",  "m.onnx",  "--backend", "coreml-ane",
-             "--threads",    "4",         "--frames", "100",     "--warmup",  "0",
-             "--json",       "r.json",    "--draw",   "out.mp4", "--queue",   "2",
-             "--sequential", "--prepare", "gpu"});
+      parse({"--video",      "v.mp4",     "--model",  "m.onnx",      "--backend", "coreml-ane",
+             "--threads",    "4",         "--frames", "100",         "--warmup",  "0",
+             "--json",       "r.json",    "--draw",   "out.mp4",     "--queue",   "2",
+             "--sequential", "--prepare", "gpu",      "--power-log", "pm.txt"});
   EXPECT_EQ(o.video, "v.mp4");
+  EXPECT_EQ(o.power_log, "pm.txt");
   EXPECT_EQ(o.model, "m.onnx");
   EXPECT_EQ(o.backend, "coreml-ane");
   EXPECT_EQ(o.threads, 4);
@@ -106,6 +107,10 @@ TEST(Options, RejectBadArgumentsByName) {
                "--prepare is either cpu or gpu, not 'tpu'");
   expect_error({"--video", "v.mp4", "--dry-run", "--prepare", "gpu"},
                "--prepare gpu is only used when a model is run");
+  expect_error({"--video", "v.mp4", "--dry-run", "--power-log", "pm.txt"},
+               "--power-log is only used when a model is run, not with --dry-run");
+  expect_error({"--video", "v.mp4", "--model", "m.onnx", "--power-log"},
+               "no value was given for --power-log");
   expect_error({"--dry-run"}, "--video is required");
   expect_error({"--video", "v.mp4"}, "--model is required");
   expect_error({"--video", "v.mp4", "--dry-run", "--json", "r.json"},

@@ -75,6 +75,8 @@ Options parse_options(std::span<const std::string_view> args) {
       o.json = value();
     } else if (name == "--draw") {
       o.draw = value();
+    } else if (name == "--power-log") {
+      o.power_log = value();
     } else if (name == "--queue") {
       o.queue = parse_int(name, value(), 1);
     } else if (name == "--prepare") {
@@ -107,13 +109,16 @@ Options parse_options(std::span<const std::string_view> args) {
   if (o.dry_run && o.gpu_prepare) {
     throw error({"--prepare gpu is only used when a model is run, not with --dry-run"});
   }
+  if (o.dry_run && !o.power_log.empty()) {
+    throw error({"--power-log is only used when a model is run, not with --dry-run"});
+  }
   return o;
 }
 
 std::string_view usage() {
   return "usage: vbb --video FILE --model FILE [--backend NAME] [--threads N] [--frames N]\n"
          "           [--warmup N] [--loop] [--queue N | --sequential] [--prepare cpu|gpu]\n"
-         "           [--json FILE] [--draw FILE]\n"
+         "           [--json FILE] [--draw FILE] [--power-log FILE]\n"
          "       vbb --video FILE --dry-run [--frames N] [--warmup N] [--loop]\n"
          "       vbb --version | --help\n"
          "\n"
@@ -137,6 +142,10 @@ std::string_view usage() {
          "                  gpu, by vbb's Metal kernel, in builds with the Apple layer\n"
          "  --json FILE     the measurements are written to FILE as JSON\n"
          "  --draw FILE     a copy of the video is written to FILE, with the boxes drawn on\n"
+         "  --power-log FILE  the chip's power is read from FILE, a log being written by\n"
+         "                  'sudo powermetrics --samplers cpu_power,gpu_power,ane_power -i 100\n"
+         "                  -b 1 -o FILE'; an idle baseline of 5 s is measured before the model\n"
+         "                  is loaded, and the energy per frame above it is reported\n"
          "  --dry-run       the video is only read, with each frame timed; no model is needed\n";
 }
 

@@ -116,6 +116,13 @@ class OrtBackend final : public Backend {
     options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     if (config_.coreml_format != nullptr) {
+      // ONNX Runtime's worker threads were found to spin, each on a core of its own, for the whole
+      // of each run in which Core ML ran the model on the Neural Engine. With 2 threads, the
+      // inference was slowed from about 5 ms to 8.4 ms by it, and 22 mJ of CPU energy were added
+      // to each frame; with 6, it took 11.2 ms. Here, where nearly all of the work is Core ML's,
+      // they're made to wait without spinning. On the CPU alone, where the threads do the work,
+      // spinning is kept: the inference is faster with it (16.8 ms against 18.6 ms).
+      options.AddConfigEntry("session.intra_op.allow_spinning", "0");
       options.AppendExecutionProvider("CoreML", {{"ModelFormat", config_.coreml_format},
                                                  {"MLComputeUnits", config_.coreml_units},
                                                  {"RequireStaticInputShapes", "1"}});

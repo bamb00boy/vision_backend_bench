@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -16,6 +17,7 @@
 
 #include "vbb/bounded_queue.hpp"
 #include "vbb/buffer_pool.hpp"
+#include "vbb/energy.hpp"
 #include "vbb/metal_prepare.hpp"
 #include "vbb/preprocess.hpp"
 #include "vbb/timing.hpp"
@@ -66,12 +68,31 @@ void reserve(RunResult& r, int frames) {
   r.detections.reserve(n);
 }
 
+double unix_seconds() {
+  return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// The wall clock of a run, with what macOS had accounted to the process, and the system's time,
+// when the clock was started.
+struct RunClock {
+  Timer wall;
+  ProcessEnergy energy;
+  double unix_s = 0.0;
+
+  void start() {
+    wall.start();
+    energy = process_energy();
+    unix_s = unix_seconds();
+  }
+};
+
 // A finished frame is counted. A warm-up frame is only counted; when it's the last of the warm-up,
-// the wall clock is started again. A timed frame's times and boxes are kept.
+// the clock is started again. A timed frame's times and boxes are kept, and the wall time and the
+// energy accounted so far.
 void record(RunResult& r, const RunOptions& options, const FrameTimes& t,
-            std::vector<Detection>&& dets, Timer& wall) {
+            std::vector<Detection>&& dets, RunClock& clock) {
   if (r.warmup < options.warmup) {
-    if (++r.warmup == options.warmup) wall.start();
+    if (++r.warmup == options.warmup) clock.start();
     return;
   }
   r.ms.read.push_back(t.read);
@@ -81,7 +102,12 @@ void record(RunResult& r, const RunOptions& options, const FrameTimes& t,
   r.ms.postprocess.push_back(t.postprocess);
   r.ms.latency.push_back(t.latency);
   r.detections.push_back(std::move(dets));
-  r.wall_ms = wall.ms();
+  r.wall_ms = clock.wall.ms();
+  const ProcessEnergy now = process_energy();
+  r.energy_known = now.known && clock.energy.known;
+  if (r.energy_known) r.cpu_energy_j = now.cpu_j - clock.energy.cpu_j;
+  r.start_unix_s = clock.unix_s;
+  r.end_unix_s = unix_seconds();
 }
 
 // The threads of a run. When the group is destroyed, on every way out of run_threaded(),
@@ -146,8 +172,8 @@ RunResult run_sequential(VideoReader& reader, Backend& backend, const RunOptions
   reserve(r, options.frames);
   const auto frames = static_cast<std::size_t>(std::max(options.frames, 0));
   bool first_run = true;
-  Timer wall;
-  wall.start();
+  RunClock clock;
+  clock.start();
   Timer frame_timer;
   Timer stage;
   while (r.ms.latency.size() < frames) {
@@ -185,7 +211,7 @@ RunResult run_sequential(VideoReader& reader, Backend& backend, const RunOptions
     t.latency = frame_timer.ms();
 
     if (on_frame) on_frame(frame, dets);
-    record(r, options, t, std::move(dets), wall);
+    record(r, options, t, std::move(dets), clock);
   }
   return r;
 }
@@ -237,8 +263,8 @@ RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& 
   reserve(r, options.frames);
   int loops = 0;              // written by the reading thread only, and read after it's joined
   double first_run_ms = 0.0;  // written by the inference thread only, and read after it's joined
-  Timer wall;
-  wall.start();
+  RunClock clock;
+  clock.start();
   {
     // Even when this block is left by an exception while the threads are still running, they are
     // woken by stop_all() before they're joined, by the group's destructor.
@@ -324,7 +350,7 @@ RunResult run_threaded(VideoReader& reader, Backend& backend, const RunOptions& 
         item->t.postprocess = stage.ms();
         item->t.latency = item->since_read.ms();
         if (on_frame) on_frame(*item->frame, dets);
-        record(r, options, item->t, std::move(dets), wall);
+        record(r, options, item->t, std::move(dets), clock);
       }
     } catch (...) {
       fail();

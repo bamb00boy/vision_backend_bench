@@ -40,7 +40,39 @@ std::string number_list(std::span<const double> values) {
   return text + "]";
 }
 
+std::string watts(const AveragePower& p) {
+  return R"({"cpu": )" + number(p.cpu_w) + R"(, "gpu": )" + number(p.gpu_w) + R"(, "ane": )" +
+         number(p.ane_w) + R"(, "covered_s": )" + number(p.covered_s) + "}";
+}
+
 }  // namespace
+
+ChipPower chip_power(const PowerLog& log, double idle_from, double idle_to, double run_from,
+                     double run_to) {
+  ChipPower chip;
+  chip.idle_from_unix_s = idle_from;
+  chip.idle_to_unix_s = idle_to;
+  const double from = idle_from + kIdleSettleSeconds;  // the start of the wait isn't used
+  chip.idle = average_power(log.samples, from, idle_to);
+  chip.run = average_power(log.samples, run_from, run_to);
+  chip.uncertainty_s = std::max(chip.idle.uncertainty_s, chip.run.uncertainty_s);
+  chip.known = idle_to > from && run_to > run_from &&
+               chip.idle.covered_s >= 0.9 * (idle_to - from) &&
+               chip.run.covered_s >= 0.9 * (run_to - run_from);
+  return chip;
+}
+
+ChipEnergy energy_per_frame(const ChipPower& chip, double seconds, std::size_t frames) {
+  if (!chip.known || frames == 0 || !(seconds > 0.0)) return {};
+  const double per_frame_ms = 1000.0 * seconds / static_cast<double>(frames);  // W x ms = mJ
+  return {.cpu_mj = (chip.run.cpu_w - chip.idle.cpu_w) * per_frame_ms,
+          .gpu_mj = (chip.run.gpu_w - chip.idle.gpu_w) * per_frame_ms,
+          .ane_mj = (chip.run.ane_w - chip.idle.ane_w) * per_frame_ms};
+}
+
+ChipEnergy energy_per_frame(const ChipPower& chip, const RunResult& result) {
+  return energy_per_frame(chip, result.end_unix_s - result.start_unix_s, result.ms.latency.size());
+}
 
 Summary summarize(std::span<const double> ms) {
   Summary s;
@@ -118,7 +150,31 @@ std::string to_json(const RunInfo& info, const RunResult& result) {
   j += R"(  "frames": {"timed": )" + std::to_string(result.ms.latency.size()) + R"(, "warmup": )" +
        std::to_string(result.warmup) + R"(, "loops": )" + std::to_string(result.loops) + "},\n";
   j += R"(  "throughput": {"wall_ms": )" + number(result.wall_ms) + R"(, "fps": )" +
-       number(result.fps(), 3) + "},\n";
+       number(result.fps(), 3) + R"(, "start_unix_s": )" + number(result.start_unix_s, 3) +
+       R"(, "end_unix_s": )" + number(result.end_unix_s, 3) + "},\n";
+  // The energy: vbb's own, as accounted by macOS, and the chip's, from powermetrics' log.
+  const auto frames = static_cast<double>(result.ms.latency.size());
+  const double per_frame = frames > 0.0 ? 1.0 / frames : 0.0;
+  j += R"(  "energy": {"process": {"known": )" +
+       std::string(result.energy_known ? "true" : "false") + R"(, "cpu_j": )" +
+       number(result.cpu_energy_j) + R"(, "cpu_mj_per_frame": )" +
+       number(1000.0 * result.cpu_energy_j * per_frame) + "},\n";
+  j += R"(             "chip": {"known": )" + std::string(info.chip.known ? "true" : "false");
+  // The time for which vbb was idle is kept even when the log couldn't be read, so that the
+  // chip's energy can still be worked out later, from the log, by vbb-results.
+  if (info.chip.idle_to_unix_s > info.chip.idle_from_unix_s) {
+    j += R"(, "idle_from_unix_s": )" + number(info.chip.idle_from_unix_s, 3) +
+         R"(, "idle_to_unix_s": )" + number(info.chip.idle_to_unix_s, 3);
+  }
+  if (info.chip.known) {
+    const ChipEnergy e = energy_per_frame(info.chip, result);
+    j += R"(, "log": )" + json_string(info.chip.log) + R"(, "uncertainty_s": )" +
+         number(info.chip.uncertainty_s) + R"(, "idle_w": )" + watts(info.chip.idle) +
+         R"(, "run_w": )" + watts(info.chip.run) + R"(, "mj_per_frame_above_idle": {"cpu": )" +
+         number(e.cpu_mj) + R"(, "gpu": )" + number(e.gpu_mj) + R"(, "ane": )" + number(e.ane_mj) +
+         R"(, "total": )" + number(e.total_mj()) + "}";
+  }
+  j += "}},\n";
   j += R"(  "stages_ms": {)";
   j += '\n';
   for (std::size_t i = 0; i < stages.size(); ++i) {

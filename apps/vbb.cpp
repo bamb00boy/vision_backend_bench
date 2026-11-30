@@ -1,6 +1,7 @@
 // vbb: the command-line tool and benchmark harness. With a model, every frame of the video is
 // taken through the whole pipeline and each stage is timed; with --dry-run, only the reading is.
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "vbb/draw.hpp"
 #include "vbb/options.hpp"
 #include "vbb/pipeline.hpp"
+#include "vbb/powermetrics.hpp"
 #include "vbb/report.hpp"
 #include "vbb/timing.hpp"
 #include "vbb/version.hpp"
@@ -29,7 +32,58 @@
 
 namespace {
 
+// How long the chip's idle power is measured for, with --power-log, before the model is loaded:
+// the wait is vbb::kIdleSettleSeconds longer, as its start isn't used.
+constexpr double kIdleSeconds = 5.0;
+
 void print(std::FILE* out, std::string_view text) { std::fwrite(text.data(), 1, text.size(), out); }
+
+double unix_seconds() {
+  return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// The chip's power from powermetrics' log, while idle and during the timed frames. It isn't used
+// if the log doesn't cover nine tenths of both times, as when powermetrics wasn't running; the
+// idle time is still kept, for the report.
+vbb::ChipPower chip_power(const std::filesystem::path& log_path, double idle_from, double idle_to,
+                          const vbb::RunResult& r) {
+  vbb::ChipPower chip;
+  chip.idle_from_unix_s = idle_from;
+  chip.idle_to_unix_s = idle_to;
+  try {
+    chip = vbb::chip_power(vbb::read_powermetrics(log_path), idle_from, idle_to, r.start_unix_s,
+                           r.end_unix_s);
+    chip.log = log_path.string();
+    if (!chip.known) {
+      std::fprintf(stderr, "vbb: %s doesn't cover the run; was powermetrics writing it?\n",
+                   log_path.c_str());
+    }
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "vbb: the chip's power couldn't be read: %s\n", e.what());
+  }
+  return chip;
+}
+
+// The energy per frame: vbb's own, as accounted by macOS, and the chip's above its idle power.
+void print_energy(const vbb::RunResult& r, const vbb::ChipPower& chip) {
+  const auto frames = static_cast<double>(r.ms.latency.size());
+  if (r.energy_known) {
+    std::printf(
+        "energy: vbb's own threads: %.2f mJ of CPU energy per frame, as accounted by macOS\n",
+        1000.0 * r.cpu_energy_j / frames);
+  }
+  if (chip.known) {
+    const vbb::ChipEnergy e = vbb::energy_per_frame(chip, r);
+    std::printf(
+        "        the chip, above its idle power: CPU %.2f, GPU %.2f, Neural Engine %.2f mJ\n",
+        e.cpu_mj, e.gpu_mj, e.ane_mj);
+    std::printf("        per frame, %.2f mJ in all (%.2f W idle, %.2f W during the timed frames,\n",
+                e.total_mj(), chip.idle.cpu_w + chip.idle.gpu_w + chip.idle.ane_w,
+                chip.run.cpu_w + chip.run.gpu_w + chip.run.ane_w);
+    std::printf("        from powermetrics, its times matched to within %.1f ms)\n",
+                1000.0 * chip.uncertainty_s);
+  }
+}
 
 void print_video(const vbb::Options& opt, const vbb::VideoReader& reader) {
   std::printf("video:  %s (%dx%d, %.2f fps, decoded by %s)\n", opt.video.c_str(), reader.width(),
@@ -94,6 +148,21 @@ void print_stage(const char* name, std::span<const double> ms) {
 // printed, and written as JSON with --json. With --draw, the boxes are drawn onto a copy of the
 // video.
 int model_run(const vbb::Options& opt) {
+  // With --power-log, the chip's idle power is measured first, while vbb only waits.
+  double idle_from = 0.0;
+  double idle_to = 0.0;
+  if (!opt.power_log.empty()) {
+    const double wait_s = vbb::kIdleSettleSeconds + kIdleSeconds;
+    std::printf(
+        "power:  the chip's idle power is measured first, over the last %.0f s of a wait of"
+        " %.0f s, from %s\n",
+        kIdleSeconds, wait_s, opt.power_log.c_str());
+    std::fflush(stdout);
+    idle_from = unix_seconds();
+    std::this_thread::sleep_for(std::chrono::duration<double>(wait_s));
+    idle_to = unix_seconds();
+  }
+
   vbb::VideoReader reader(opt.video);
   const std::unique_ptr<vbb::Backend> backend =
       vbb::make_backend(opt.backend, {.threads = opt.threads});
@@ -174,6 +243,13 @@ int model_run(const vbb::Options& opt) {
                        static_cast<double>(r.detections.size());
   std::printf("\nspeed:  %.1f frames per second, by the wall clock; %.1f boxes per frame\n",
               r.fps(), boxes);
+  vbb::ChipPower chip;
+  if (!opt.power_log.empty()) {
+    // The sample in which the timed frames ended is written by powermetrics a little later.
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    chip = chip_power(opt.power_log, idle_from, idle_to, r);
+  }
+  print_energy(r, chip);
 
   if (!opt.json.empty()) {
     vbb::RunInfo info;
@@ -192,6 +268,7 @@ int model_run(const vbb::Options& opt) {
     info.pipeline = opt.sequential ? "sequential" : "threaded";
     info.queue = opt.sequential ? 0 : opt.queue;
     info.prepare = opt.gpu_prepare ? "gpu" : "cpu";
+    info.chip = std::move(chip);
     vbb::write_json(opt.json, info, r);
     std::printf("json:   %s\n", opt.json.c_str());
   }

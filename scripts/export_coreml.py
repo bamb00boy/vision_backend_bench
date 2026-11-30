@@ -5,13 +5,19 @@ same file as is run by every other backend.
     python scripts/export_coreml.py
 
 Each node of the ONNX graph is turned into the matching operation of MIL, Core ML's model language,
-with coremltools, and the program is saved in three ways:
-  models/yolox_nano_fp32.mlpackage  an ML Program, Core ML's current format, in 32-bit floats
-  models/yolox_nano_fp16.mlpackage  an ML Program in 16-bit floats, which can be run by the Neural
-                                    Engine
-  models/yolox_nano_nn.mlmodel      the older NeuralNetwork format, which is run by Core ML in
-                                    32-bit floats on the CPU and in 16-bit floats on the GPU and the
-                                    Neural Engine
+with coremltools, and the program is saved in five ways:
+  models/yolox_nano_fp32.mlpackage      an ML Program, Core ML's current format, in 32-bit floats
+  models/yolox_nano_fp16.mlpackage      an ML Program in 16-bit floats, which can be run by the
+                                        Neural Engine
+  models/yolox_nano_nn.mlmodel          the older NeuralNetwork format, which is run by Core ML in
+                                        32-bit floats on the CPU and in 16-bit floats on the GPU and
+                                        the Neural Engine
+  models/yolox_nano_fp16_ane.mlpackage  the 16-bit ML Program, rewritten for the Neural Engine
+  models/yolox_nano_nn_ane.mlmodel      the NeuralNetwork model, rewritten for the Neural Engine
+In the two "_ane" models, the two parts of YOLOX that are left to the CPU by the Neural Engine are
+written as equivalent operations that it runs: the Focus layer and the convolution after it become
+one 6x6 convolution of stride 2, and each 9x9 and 13x13 max-pool becomes a chain of 5x5 ones. The
+same numbers are computed, apart from the rounding of the 16-bit floats.
 Only the operations found in YOLOX's models are supported, as in vbb's own engines
 (include/vbb/onnx_ops.hpp), and a model with any other is refused. A Sigmoid whose result is only
 multiplied by its own input is written as one silu operation, as torch.nn.SiLU is written by
@@ -76,9 +82,84 @@ def clamp(position, size):
     return min(max(position, 0), size)
 
 
-def build_program(model, opset):
+def focus_as_conv(graph, weights, image, dims):
+    """YOLOX's first layer, "Focus", with the convolution after it, as one convolution. Its 8
+    Slices take every second pixel of the input, from 4 starting points, and its Concat joins the 4
+    results into 12 channels, to which a 3x3 convolution with stride 1 is applied. That is the same
+    as a 6x6 convolution with stride 2 and a padding of 2 on the input itself, with the weights
+    rearranged (as in YOLOv5's later first layer), which the Neural Engine runs whole, where it
+    leaves the slices to the CPU. Returned are the outputs of the nodes replaced, and the
+    convolution's output with its new weights and bias; or None, for a graph without such a layer.
+    """
+    producer = {o: n for n in graph.node for o in n.output}
+    readers = {}
+    for n in graph.node:
+        for name in n.input:
+            readers.setdefault(name, []).append(n)
+    for concat in graph.node:
+        if concat.op_type != "Concat" or len(concat.input) != 4 or attributes(concat).get("axis") != 1:
+            continue
+        replaced, offsets = {concat.output[0]}, []
+        for name in concat.input:
+            start = {}  # the start of the slice along each axis: 0 or 1
+            for _ in range(2):
+                s = producer.get(name)
+                if s is None or s.op_type != "Slice" or len(s.input) < 5:
+                    break
+                axes, starts = weights[s.input[3]].tolist(), weights[s.input[1]].tolist()
+                ends, steps = weights[s.input[2]].tolist(), weights[s.input[4]].tolist()
+                if len(axes) != 1 or axes[0] not in (2, 3) or steps != [2] or starts[0] not in (0, 1) \
+                        or clamp(ends[0], dims[axes[0]]) != dims[axes[0]]:
+                    break
+                start[axes[0]] = starts[0]
+                replaced.add(s.output[0])
+                name = s.input[0]
+            if name != image or set(start) != {2, 3}:
+                break
+            offsets.append((start[2], start[3]))
+        if sorted(offsets) != [(0, 0), (0, 1), (1, 0), (1, 1)]:
+            continue
+        users = readers.get(concat.output[0], [])
+        if len(users) != 1 or users[0].op_type != "Conv":
+            continue
+        conv, a = users[0], attributes(users[0])
+        w3 = weights[conv.input[1]]
+        if w3.shape[1:] != (12, 3, 3) or a.get("strides", [1, 1]) != [1, 1] or \
+                a.get("pads", [0, 0, 0, 0]) != [1, 1, 1, 1] or a.get("group", 1) != 1 or \
+                a.get("dilations", [1, 1]) != [1, 1]:
+            continue
+        # Channel c of the 4 x 3 channels' block k, at (u, v) of the 3x3 kernel, becomes channel c at
+        # (2u + row offset, 2v + column offset) of the 6x6 kernel.
+        w6 = np.zeros((w3.shape[0], 3, 6, 6), dtype=np.float32)
+        for k, (di, dj) in enumerate(offsets):
+            for c in range(3):
+                w6[:, c, di::2, dj::2] = w3[:, 3 * k + c, :, :]
+        bias = weights[conv.input[2]].astype(np.float32) if len(conv.input) > 2 and conv.input[2] \
+            else None
+        return {"replaced": replaced, "output": conv.output[0], "weight": w6, "bias": bias}
+    return None
+
+
+def pool_chain_length(a):
+    """For a max-pool with a window of 4m + 1 (more than 5), a stride of 1 and the padding that keeps
+    the size, m: the number of 5x5 max-pools in a row that give the very same result, since the
+    maximum over a 9x9 window is the maximum of the 5x5 maxima around its centre's 5x5 neighbours (as
+    in YOLOv5's SPPF). The Neural Engine runs 5x5 max-pools, but leaves the larger ones to the CPU.
+    Otherwise 0."""
+    kernel = a.get("kernel_shape", [])
+    if len(kernel) != 2 or kernel[0] != kernel[1] or kernel[0] < 5 or (kernel[0] - 1) % 4 != 0:
+        return 0
+    half = (kernel[0] - 1) // 2
+    if a.get("strides", [1, 1]) != [1, 1] or a.get("pads", [0, 0, 0, 0]) != [half] * 4 or \
+            a.get("ceil_mode", 0) or any(d != 1 for d in a.get("dilations", [1, 1])):
+        return 0
+    return (kernel[0] - 1) // 4
+
+
+def build_program(model, opset, for_ane=False):
     """The MIL program of the ONNX graph, for a fixed input shape, in the operation set `opset` (the
-    newest one by default)."""
+    newest one by default). With `for_ane`, two parts that the Neural Engine leaves to the CPU are
+    rewritten into equivalent operations that it runs (see focus_as_conv and pool_chain_length)."""
     graph = model.graph
     weights = {t.name: numpy_helper.to_array(t) for t in graph.initializer}
     inputs = [i for i in graph.input if i.name not in weights]
@@ -92,10 +173,14 @@ def build_program(model, opset):
         fail("these operations of the model aren't supported: " + ", ".join(missing))
     output_name = graph.output[0].name
     silu_muls, silu_sigmoids = silu_pairs(graph)
+    focus = focus_as_conv(graph, weights, inputs[0].name, shape) if for_ane else None
+    if for_ane and focus is None:
+        fail("the model's first layer isn't YOLOX's Focus layer, so it can't be rewritten")
 
     @mb.program(input_specs=[mb.TensorSpec(shape=shape)], opset_version=opset)
     def program(images):
         values = {inputs[0].name: images}
+        chains = {}  # (input, length): the result of that many 5x5 max-pools in a row
 
         def value(name):
             if name in values:
@@ -107,9 +192,20 @@ def build_program(model, opset):
         for n in graph.node:
             op, a, out = n.op_type, attributes(n), n.output[0]
             named = {"name": "output"} if out == output_name else {}
-            if out in silu_sigmoids:
-                continue  # it's computed by the silu below
-            if op == "Mul" and out in silu_muls:
+            if out in silu_sigmoids or (focus and out in focus["replaced"]):
+                continue  # computed by the silu below, or replaced by the convolution
+            if focus and out == focus["output"]:
+                y = mb.conv(x=images, weight=focus["weight"], bias=focus["bias"], strides=[2, 2],
+                            pad_type="custom", pad=[2, 2, 2, 2], **named)
+            elif op == "MaxPool" and for_ane and pool_chain_length(a):
+                for length in range(1, pool_chain_length(a) + 1):
+                    if (n.input[0], length) not in chains:
+                        before = value(n.input[0]) if length == 1 else chains[(n.input[0], length - 1)]
+                        chains[(n.input[0], length)] = mb.max_pool(
+                            x=before, kernel_sizes=[5, 5], strides=[1, 1], pad_type="custom",
+                            pad=[2, 2, 2, 2])
+                y = chains[(n.input[0], pool_chain_length(a))]
+            elif op == "Mul" and out in silu_muls:
                 y = mb.silu(x=values[silu_muls[out]], **named)
             elif op == "Conv":
                 if a.get("auto_pad", "NOTSET") != "NOTSET":
@@ -190,18 +286,25 @@ def main():
     # The file, Core ML's format and its precision, and the newest operation set and deployment
     # target allowed for each: the NeuralNetwork format can't be made for macOS 12 or later, so it's
     # made from the base operation set, for macOS 11.
+    # The two "_ane" models are rewritten so that the Neural Engine runs all of the network (see
+    # build_program's for_ane).
     variants = (
         ("yolox_nano_fp32.mlpackage", "mlprogram", ct.precision.FLOAT32, "ML Program, 32-bit floats",
-         ct.target.macOS15, ct.target.macOS15),
+         ct.target.macOS15, ct.target.macOS15, False),
         ("yolox_nano_fp16.mlpackage", "mlprogram", ct.precision.FLOAT16, "ML Program, 16-bit floats",
-         ct.target.macOS15, ct.target.macOS15),
+         ct.target.macOS15, ct.target.macOS15, False),
         ("yolox_nano_nn.mlmodel", "neuralnetwork", None, "NeuralNetwork format", None,
-         ct.target.macOS11),
+         ct.target.macOS11, False),
+        ("yolox_nano_fp16_ane.mlpackage", "mlprogram", ct.precision.FLOAT16,
+         "ML Program, 16-bit floats, rewritten for the Neural Engine", ct.target.macOS15,
+         ct.target.macOS15, True),
+        ("yolox_nano_nn_ane.mlmodel", "neuralnetwork", None,
+         "NeuralNetwork format, rewritten for the Neural Engine", None, ct.target.macOS11, True),
     )
-    for file, format_, precision, description, opset, target in variants:
+    for file, format_, precision, description, opset, target, for_ane in variants:
         # The program is built again for each conversion, as it's changed by coremltools' passes.
         options = {"compute_precision": precision} if precision is not None else {}
-        mlmodel = ct.convert(build_program(model, opset), convert_to=format_,
+        mlmodel = ct.convert(build_program(model, opset, for_ane), convert_to=format_,
                              minimum_deployment_target=target, **options)
         mlmodel.short_description = f"YOLOX-Nano, converted from {args.model.name} by vbb's scripts/export_coreml.py"
         mlmodel.license = "Apache-2.0 (YOLOX)"

@@ -2,15 +2,19 @@ add_executable(vbb_tests
   backend_test.cpp
   bounded_queue_test.cpp
   buffer_pool_test.cpp
+  energy_test.cpp
   golden_test.cpp
+  json_test.cpp
   metal_prepare_test.cpp
   onnx_model_test.cpp
   onnx_ops_test.cpp
   options_test.cpp
   pipeline_test.cpp
   postprocess_test.cpp
+  powermetrics_test.cpp
   preprocess_test.cpp
   report_test.cpp
+  results_test.cpp
   smoke_test.cpp
   timing_test.cpp
   types_test.cpp

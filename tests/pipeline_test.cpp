@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -137,6 +138,30 @@ TEST_P(Pipeline, TimesEveryStageOfEveryFrame) {
   EXPECT_GT(r.wall_ms, 0.0);
   EXPECT_GT(r.fps(), 0.0);
   EXPECT_GE(r.first_run_ms, 0.0);
+}
+
+TEST_P(Pipeline, RecordsWhenTheTimedFramesWereRunAndTheEnergyUsed) {
+  vbb::VideoReader reader(write_clip(10));
+  FakeBackend backend;
+  const auto unix_now = [] {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  };
+  const double before = unix_now();
+  const vbb::RunResult r = run(reader, backend, {.warmup = 3, .frames = 5});
+  const double after = unix_now();
+  // The system's time at the start and the end of the timed frames, by which they're matched to
+  // powermetrics' log; their span is that of the wall clock.
+  EXPECT_LE(before, r.start_unix_s);
+  EXPECT_LT(r.start_unix_s, r.end_unix_s);
+  EXPECT_LE(r.end_unix_s, after);
+  EXPECT_NEAR(r.end_unix_s - r.start_unix_s, r.wall_ms / 1000.0, 0.01);
+#if defined(__APPLE__)
+  EXPECT_TRUE(r.energy_known);
+  EXPECT_GE(r.cpu_energy_j, 0.0);
+#else
+  EXPECT_FALSE(r.energy_known);
+#endif
 }
 
 TEST_P(Pipeline, FindsTheBoxesInFrameCoordinates) {

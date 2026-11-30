@@ -5,15 +5,19 @@ add_library(vbb
   backends/registry.cpp
   coco.cpp
   draw.cpp
+  energy.cpp
+  json.cpp
   onnx_model.cpp
   onnx_ops.cpp
   options.cpp
   pipeline.cpp
   postprocess.cpp
+  powermetrics.cpp
   preprocess.cpp
   preprocess_neon.cpp
   preprocess_scalar.cpp
   report.cpp
+  results.cpp
   version.cpp
   video_reader.cpp)
 target_include_directories(vbb PUBLIC ${PROJECT_SOURCE_DIR}/include)
