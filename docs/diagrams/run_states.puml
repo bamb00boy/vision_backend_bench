@@ -1,0 +1,34 @@
+@startuml run_states
+!include style.iuml
+title The states of one run of vbb
+
+state "Reading the options" as Options
+state "At work" as Work {
+  state "Timing the reads" as DryRun : no model is needed
+  state "Idle wait" as Wait : 7 s, over the last 5 of which the\nchip's idle power is measured
+  state "Loading" as Loading : the video is opened,\nthe backend is made,\nthe model is loaded (timed)
+  state "Warm-up" as Warmup : 30 frames by default,\nnot timed
+  state "Timed frames" as Timed : 600 by default: each stage's\ntimes, the boxes, and\nvbb's own CPU energy
+  state "Reading the power log" as Power : the chip's energy per frame,\nabove its idle power
+  state "Reporting" as Report : times, speed and energy are\nprinted, the JSON is written
+  Wait --> Loading
+  Loading --> Warmup
+  Warmup --> Timed : after the last one,\nthe clock is started
+  Timed --> Power : with ~--power-log
+  Timed --> Report
+  Power --> Report
+}
+state "Failed" as Failed #FBE3E4 : the error is printed
+state "Done" as Done
+
+[*] --> Options
+Options --> DryRun : ~--dry-run
+Options --> Wait : ~--power-log
+Options --> Loading : otherwise
+Options --> Failed : a wrong option (exit code 2)
+Options --> Done : ~--help or ~--version
+Work --> Failed : an error, or no frame\nleft to time (exit code 1)
+Work --> Done : exit code 0
+Done --> [*]
+Failed --> [*]
+@enduml

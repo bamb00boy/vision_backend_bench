@@ -1,0 +1,71 @@
+@startuml classes_pipeline
+!include style.iuml
+title The pipeline: what a run is given, what it uses, and what it returns
+
+class "pipeline" as pipeline << (F,#CFE3F5) functions >> {
+  +run_sequential(reader, backend, options, on_frame) : RunResult
+  +run_threaded(reader, backend, options, on_frame) : RunResult
+}
+
+class VideoReader {
+  +read(frame) : bool
+  +rewind() : bool
+}
+abstract class Backend {
+  +{abstract} run(ModelInput) : ModelOutput
+}
+class "preprocess, postprocess" as stages << (F,#CFE3F5) functions >> {
+  +letterbox(frame, out, input) : Letterbox
+  +to_chw(image, chw)
+  +postprocess(out, input, ...) : vector<Detection>
+}
+class MetalPrepare $APPLE {
+  +letterbox_to_chw(frame, ...) : Letterbox
+}
+struct RunOptions {
+  warmup : int = 30
+  frames : int = 600
+  loop : bool = false
+  queue : int = 4
+  prepare : Prepare
+  post : PostprocessOptions
+}
+enum Prepare {
+  kCpu
+  kGpu
+}
+struct PostprocessOptions {
+  score_thr : float = 0.3
+  iou_thr : float = 0.45
+}
+struct RunResult {
+  warmup, loops : int
+  first_run_ms, wall_ms : double
+  ms : StageTimes
+  detections : vector<vector<Detection>>
+  energy_known : bool
+  cpu_energy_j : double
+  start_unix_s, end_unix_s : double
+  +fps() : double
+}
+struct StageTimes {
+  read, letterbox, convert,
+  inference, postprocess,
+  latency : vector<double>
+}
+struct Detection {
+  x1, y1, x2, y2, score : float
+  cls : int
+}
+
+VideoReader <.. pipeline : frames
+Backend <.. pipeline : inference
+pipeline ..> stages : the other stages
+pipeline ..> MetalPrepare : with ~--prepare gpu
+pipeline ...> RunOptions : given
+pipeline ...> RunResult : returned
+RunOptions *-- Prepare
+RunOptions *-- PostprocessOptions
+RunResult *-- StageTimes
+RunResult *-- Detection
+@enduml

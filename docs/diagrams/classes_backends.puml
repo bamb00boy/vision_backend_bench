@@ -1,0 +1,89 @@
+@startuml classes_backends
+!include style.iuml
+title The backends: one interface, four engines
+
+abstract class Backend {
+  +{abstract} name() : string_view
+  +{abstract} load(model : path)
+  +{abstract} input_shape() : array<int64, 4>
+  +{abstract} run(in : ModelInput) : ModelOutput
+  +notes() : string
+  +cpu_threads() : int
+}
+
+class "registry.cpp" as registry << (F,#CFE3F5) functions >> {
+  +make_backend(name, BackendOptions) : unique_ptr<Backend>
+  +backend_names() : span<string_view>
+}
+
+struct BackendOptions {
+  threads : int = 2
+}
+struct ModelInput {
+  data : const float*
+  shape : array<int64, 4>
+}
+struct ModelOutput {
+  data : vector<float>
+  shape : vector<int64>
+}
+
+class OrtBackend {
+  -config_ : OrtConfig
+  -session_ : unique_ptr<Ort::Session>
+}
+struct OrtConfig {
+  name : string_view
+  coreml_format : const char*
+  coreml_units : const char*
+}
+class CoreMlBackend $APPLE {
+  -units_ : ComputeUnits
+  -model_ : MLModel*
+  -plan_ : optional<string>
+}
+enum ComputeUnits $APPLE {
+  kCpuOnly
+  kCpuAndGpu
+  kCpuAndNeuralEngine
+  kAll
+}
+class MpsGraphBackend $APPLE {
+  -executable_ : MPSGraphExecutable*
+  -in_buffer_, out_buffer_ : MTLBuffer
+}
+class GraphBuilder $APPLE {
+  +build(input, names) : MPSGraphTensor*
+}
+class MlxBackend $APPLE {
+  -model_ : onnx::Model
+  -weights_ : map<string, mx::array>
+  -compiled_ : function
+}
+class "onnx_model" as onnx_model << (F,#CFE3F5) functions >> {
+  +read_model(path) : onnx::Model
+  +parse_model(bytes) : onnx::Model
+}
+class "onnx_ops" as onnx_ops << (F,#CFE3F5) functions >> {
+  +check_graph(Graph, Weights) : ValueInfo
+  +conv_params(Node) : ConvParams
+  +max_pool_params(Node) : PoolParams
+  +slice_params(...), reshape_params(...), ...
+}
+
+Backend <|-- OrtBackend
+Backend <|-- CoreMlBackend
+Backend <|-- MpsGraphBackend
+Backend <|-- MlxBackend
+registry ..> Backend : made by name
+registry ..> BackendOptions
+Backend ..> ModelInput
+Backend ..> ModelOutput
+OrtBackend *-- OrtConfig
+CoreMlBackend *-- ComputeUnits
+MpsGraphBackend ..> GraphBuilder : the graph is built by
+GraphBuilder ..> onnx_ops
+MpsGraphBackend ..> onnx_model
+MlxBackend ..> onnx_model
+MlxBackend ..> onnx_ops
+@enduml

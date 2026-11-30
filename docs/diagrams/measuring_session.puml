@@ -1,0 +1,39 @@
+@startuml measuring_session
+!include style.iuml
+title A measuring session, from the power log to the tables
+
+actor "user" as U
+participant "powermetrics\n(with sudo)" as PM $OUTSIDE
+participant "measure.sh" as M
+participant "vbb" as V
+participant "vbb-results" as R
+database "results/raw/" as D
+
+U -> PM : started in another terminal
+activate PM
+PM -> D : powermetrics.txt: a sample about every 100 ms
+U -> M : started
+activate M
+M -> M : the build, the models, the power log\nand the power source are checked
+loop 3 rounds x 2 pipelines x 21 setups
+  M -> M : 5 s pause
+  M -> V : one run, with ~--power-log and ~--json
+  activate V
+  V -> V : idle wait, 7 s
+  V -> V : load, warm-up, 600 timed frames
+  D -> V : powermetrics.txt
+  V -> D : the run's JSON report, with the times\nof the wait and of the timed frames
+  V --> M
+  deactivate V
+end
+M -> R : every report, and the power log
+activate R
+D -> R : the reports, and the whole log
+R -> R : the chip's energy is worked out again;\nthe medians and ranges of each setup's runs
+R -> D : summary.md
+deactivate R
+M --> U : the path of the summary
+deactivate M
+U -> PM : stopped (Ctrl-C)
+deactivate PM
+@enduml

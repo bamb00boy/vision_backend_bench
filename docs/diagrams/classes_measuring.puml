@@ -1,0 +1,90 @@
+@startuml classes_measuring
+!include style.iuml
+title Measuring and reporting
+
+class "energy" as energy << (F,#CFE3F5) functions >> {
+  +process_energy() : ProcessEnergy
+}
+struct ProcessEnergy {
+  known : bool
+  cpu_j : double
+}
+class "powermetrics" as powermetrics << (F,#CFE3F5) functions >> {
+  +read_powermetrics(path) : PowerLog
+  +average_power(samples, from, to) : AveragePower
+}
+struct PowerLog {
+  samples : vector<PowerSample>
+}
+struct PowerSample {
+  end_unix_s, seconds : double
+  cpu_w, gpu_w, ane_w : double
+  uncertainty_s : double
+}
+struct AveragePower {
+  cpu_w, gpu_w, ane_w : double
+  covered_s, uncertainty_s : double
+}
+class "report" as report << (F,#CFE3F5) functions >> {
+  +chip_power(log, idle times, run times) : ChipPower
+  +energy_per_frame(chip, seconds, frames) : ChipEnergy
+  +summarize(ms) : Summary
+  +write_json(path, RunInfo, RunResult)
+}
+struct ChipPower {
+  known : bool
+  idle_from_unix_s, idle_to_unix_s : double
+  idle, run : AveragePower
+  uncertainty_s : double
+}
+struct ChipEnergy {
+  cpu_mj, gpu_mj, ane_mj : double
+  +total_mj() : double
+}
+struct RunInfo {
+  video, model, backend, pipeline, ...
+  load_ms : double
+  chip : ChipPower
+}
+struct RunResult {
+  times, boxes, vbb's own energy
+}
+class "json" as json << (F,#CFE3F5) functions >> {
+  +parse(text) : Value
+  +read_file(path) : Value
+}
+struct Value {
+  kind : Kind
+  number, string, boolean, ...
+  items, keys : vector
+  +find(key), at(path)
+}
+class "results" as results << (F,#CFE3F5) functions >> {
+  +run_record(report) : RunRecord
+  +use_power_log(RunRecord, PowerLog) : bool
+  +results_markdown(runs) : string
+}
+struct RunRecord {
+  pipeline, queue, backend, threads, prepare, model
+  load_ms, first_run_ms, fps, p50_ms, p95_ms
+  process_mj, idle_w, cpu_mj, gpu_mj, ane_mj, total_mj
+  frames, start and end, idle from and to
+}
+
+energy ..> ProcessEnergy
+powermetrics ..> PowerLog
+powermetrics ..> AveragePower
+PowerLog *-- PowerSample
+report ..> ChipPower
+report ..> ChipEnergy
+report ..> RunInfo
+report ..> RunResult
+report ..> PowerLog
+ChipPower *-- "2" AveragePower
+RunInfo *-- ChipPower
+RunResult ..> energy
+json ..> Value
+results ..> Value
+results ..> RunRecord
+results ..> report : the same chip_power()
+@enduml

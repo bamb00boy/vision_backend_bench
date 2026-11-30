@@ -1,0 +1,43 @@
+' The look shared by every diagram in this folder; it's included by each of them.
+' PlantUML's own layout engine (Smetana) is used, so that Graphviz isn't needed.
+!pragma layout smetana
+!$PORTABLE = "#E7F0FA"
+!$APPLE = "#FDEBD8"
+!$OUTSIDE = "#F1F2F4"
+!$DATA = "#EAF6EC"
+skinparam {
+  backgroundColor white
+  shadowing false
+  roundCorner 8
+  defaultFontName Helvetica
+  defaultFontSize 13
+  titleFontSize 17
+  arrowColor #475569
+  arrowFontColor #334155
+  arrowFontSize 12
+  packageBorderColor #94A3B8
+  packageBackgroundColor white
+  packageFontColor #334155
+  classBorderColor #4B6584
+  classBackgroundColor #E7F0FA
+  classAttributeFontSize 12
+  componentBorderColor #4B6584
+  componentBackgroundColor #E7F0FA
+  interfaceBackgroundColor #E7F0FA
+  interfaceBorderColor #4B6584
+  stateBorderColor #4B6584
+  stateBackgroundColor #E7F0FA
+  activityBorderColor #4B6584
+  activityBackgroundColor #E7F0FA
+  activityDiamondBorderColor #4B6584
+  activityDiamondBackgroundColor white
+  participantBorderColor #4B6584
+  participantBackgroundColor #E7F0FA
+  noteBorderColor #C9B458
+  noteBackgroundColor #FFFBE6
+  noteFontSize 12
+  legendBorderColor #CBD5E1
+  legendBackgroundColor white
+  legendFontSize 12
+}
+hide empty members

@@ -1,0 +1,25 @@
+@startuml queue_states
+!include style.iuml
+title The states of a BoundedQueue
+
+state "Open" as Open {
+  state "Empty" as Empty : pop() waits
+  state "Partly full" as Part : push() and pop() don't wait
+  state "Full" as Full : push() waits (backpressure)
+  note right of Part : With a capacity of 1,\nthere is no state between\nEmpty and Full.
+  [*] --> Empty
+  Empty --> Part : push()
+  Part --> Empty : pop(), the last item
+  Part --> Full : push(), the last place
+  Full --> Part : pop()
+}
+state "Closed" as Closed {
+  state "Draining" as Draining : nothing more is accepted by push();\nwhat is left is still handed out by pop()
+  state "Drained" as Drained : nothing is accepted by push(),\nor handed out by pop()
+  Draining --> Drained : pop(), the last item
+}
+[*] --> Open
+Open --> Draining : close(), items left:\nevery waiting thread is woken
+Open --> Drained : close(), no items left:\nevery waiting thread is woken
+Drained --> [*]
+@enduml

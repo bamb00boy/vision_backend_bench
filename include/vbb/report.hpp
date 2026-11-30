@@ -14,9 +14,9 @@ namespace vbb {
 
 // With --power-log, vbb waits, idle, before the model is loaded, so that the chip's idle power can
 // be measured; the first kIdleSettleSeconds of the wait aren't used. Over the 126 runs of
-// docs/results.md, the chip's power was found to stay raised for about a second and a half after
-// vbb was started, though vbb itself only waited; with the first 2 s of each wait left out, the
-// runs' energies agreed best with one another and with vbb's own energy on the CPU.
+// docs/results.md, the chip's power was found to be raised from about 0.5 to 1.5 s after vbb was
+// started (and again from 3 to 4 s), though vbb itself only waited; of 0 to 3 s, the runs' energies
+// agreed best with one another, and with vbb's own energy on the CPU, with 2 s left out.
 inline constexpr double kIdleSettleSeconds = 2.0;
 
 // The chip's power during a run, from a log written by powermetrics (--power-log): its average

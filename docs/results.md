@@ -25,7 +25,7 @@ In the threaded pipeline (vbb's default), from the least energy per frame to the
 | `mpsgraph` | ONNX | 4.8 ms | 207 fps | 21.7 mJ | 8.2 / 13.5 / 0.0 | 7.1 mJ |
 | `coreml-all` | ML Program, 16-bit | 6.2 ms | 160 fps | 24.9 mJ | 20.9 / 0.0 / 4.0 | 16.7 mJ |
 | `coreml-ane` | ML Program, 16-bit | 6.2 ms | 160 fps | 27.4 mJ | 23.3 / 0.0 / 4.0 | 16.7 mJ |
-| `mlx-gpu` | ONNX | 4.1 ms | 244 fps | 31.5 mJ | 1.2 / 30.3 / 0.0 | 4.8 mJ |
+| `mlx-gpu` | ONNX | 4.1 ms | 244 fps | 31.5 mJ ¹ | 1.2 / 30.3 / 0.0 | 4.8 mJ |
 | `coreml-gpu` | NeuralNetwork | 4.8 ms | 204 fps | 32.3 mJ | 10.5 / 22.0 / 0.0 | 7.3 mJ |
 | `coreml-ane` | NeuralNetwork | 5.0 ms | 197 fps | 41.4 mJ | 35.8 / 0.0 / 5.7 | 32.8 mJ |
 | `ort-coreml-ane` | ONNX | 4.5 ms | 212 fps | 46.9 mJ | 42.1 / 0.0 / 4.9 | 35.8 mJ |
@@ -35,6 +35,9 @@ In the threaded pipeline (vbb's default), from the least energy per frame to the
 | `coreml-cpu` | ML Program, 32-bit | 13.5 ms | 73 fps | 84.2 mJ | 84.2 / 0.0 / 0.0 | 58.5 mJ |
 | `ort-cpu` | ONNX | 13.6 ms | 74 fps | 143.8 mJ | 143.8 / 0.1 / 0.0 | 122.5 mJ |
 | `mlx-cpu` | ONNX | 63.0 ms | 16 fps | 305.2 mJ | 305.1 / 0.1 / 0.0 | 254.2 mJ |
+
+¹ Too low, by 3 to 4 mJ at least (see
+[How far the figures can be trusted](#how-far-the-figures-can-be-trusted)).
 
 The chip's energy is that of the CPU, the GPU and the Neural Engine above their idle power, from
 powermetrics; vbb's own is the CPU energy of vbb's threads, as accounted by macOS. A setup's three
@@ -95,7 +98,7 @@ In the models rewritten for the Neural Engine by
 runs: the Focus layer and the convolution after it as one 6×6 convolution of stride 2, and each
 of the two max-pools as a chain of 5×5 ones (two for the 9×9, three for the 13×13). The same
 numbers are computed: on the golden frame, the same figures were found for each rewritten model as
-for the model it was made from (see the README's Correctness section). In the NeuralNetwork model,
+for the model it was made from (see [backends.md](backends.md#correctness)). In the NeuralNetwork model,
 all 360 layers are then planned for the Neural Engine; in the ML Program, all but the conversions
 of the input and the output, at its two ends.
 
@@ -132,10 +135,10 @@ with Low Power Mode on:
 macOS's Low Power Mode was found to be on, for the battery and the charger alike, when these
 measurements were begun, and it was turned off for the session. With it on, `ort-cpu`'s inference
 took 16.8 ms, and about 85 mJ of CPU energy were used by vbb per frame, in trial runs; with it
-off, 13.6 ms and 122 mJ: the chip was slower, but less energy was spent on each frame. The figures in
-the README that were measured before these (for `--threads`, and in the Benchmarks and GPU
-kernels sections) were most likely measured with it on, as `ort-cpu`'s inference took 16.8 ms
-throughout that time. Their comparisons with one another hold, but not their values.
+off, 13.6 ms and 122 mJ: with it on, the chip was slower, but less energy was spent on each frame.
+The figures of [benchmarks.md](benchmarks.md) that were measured before these (all but the
+pipeline's) were most likely measured with it on, as `ort-cpu`'s inference took 16.8 ms throughout
+that time. Their comparisons with one another hold, but not their values.
 
 ## How the figures were measured
 
@@ -152,7 +155,8 @@ alone; its thermal state wasn't found to have changed (`pmset -g therm`, at the 
 
 ### Speed
 
-The times of each stage and the throughput are measured as for any run of vbb (see the README).
+The times of each stage and the throughput are measured as for any run of vbb (see
+[architecture.md](architecture.md#flow)).
 For each setup, the median of its three runs is given, and the range of its throughput and its
 energy.
 
@@ -193,17 +197,21 @@ it.
   first assumed, the times of 87 of the 126 runs could only be placed to within half a second. The
   log is now cut into stretches, each as long as one start fits it (about 10 minutes, in this
   log), and the times are found to within half a millisecond in each.
-- **The start of vbb's wait wasn't idle.** Over the 126 runs, the chip's power was found to stay
-  raised for about a second and a half after vbb was started, though vbb itself only waited. The
-  first 2 s of each wait are now left out. With 0, 1, 2 or 3 s left out, a setup's three runs
-  differed by 33%, 32%, 27% and 29% of their median, on average, and the chip's CPU energy above
-  idle fell short of vbb's own (which it can't truly do) by more than 0.3 W in 18, 15, 11 and 13
-  of the 126 runs.
+- **vbb's wait wasn't idle throughout.** Averaged over the 126 waits, the chip's power was found to
+  be raised from about 0.5 to 1.5 s after vbb was started (to 2.6 to 2.8 W, against 1.1 to 2.1 W
+  in the rest of the wait), though vbb itself only waited, and again from about 3 to 4 s (to 2.1 to
+  2.7 W). The first 2 s of each wait are now left out; the second rise is still in the part that's
+  used, and its cause isn't known. With 0, 1, 2 or 3 s left out, a setup's three runs differed by
+  33%, 32%, 27% and 29% of their median, on average, and the chip's CPU energy above idle fell short
+  of vbb's own (which it can't truly do) by more than 0.3 W in 18, 15, 11 and 13 of the 126 runs.
+  These differences are small, and 2 s was chosen on the very runs it was judged by, so it's a
+  reasonable choice rather than an established one.
 
 An idle power averaged over all the session's waits, instead of each run's own, was also tried,
 as a steadier baseline. It was found no better: its runs differed by 34% of their median, and as
-many runs (11) fell short. The background was found to drift over minutes, so the closer measure
-of the power drawn by the rest of the system during a run is given by the wait just before it.
+many runs (11) fell short. From one sixth of the session to another, the idle power varied from 1.2
+to 2.2 W, so the power drawn by the rest of the system during a run is presumably better measured
+by the wait just before it.
 
 ### How far the figures can be trusted
 
@@ -218,10 +226,12 @@ of the power drawn by the rest of the system during a run is given by the wait j
   same plan was made by Core ML, `coreml-ane` and `coreml-all` with the rewritten NeuralNetwork
   model, differed by 2 mJ in the threaded pipeline and by 4 mJ in the sequential one.
 - **The chip's CPU energy above idle should be at least vbb's own**, and it was so, by 0.6 W, in
-  the median run, but not in every setup's median. For `mlx-gpu`, threaded, the idle power before
-  two of its three runs was higher than during them, so that its CPU energy above idle (1.2 mJ)
-  is less than vbb's own (4.8 mJ), and its total is probably about 4 mJ short; for `coreml-cpu`
-  with the NeuralNetwork model, threaded, it fell 3.5 mJ short of vbb's 79 mJ.
+  the median run, but not in every run, nor in every setup's median: it fell short by more than
+  0.3 W in 11 runs, of 10 setups, where the wait must have been raised by other work. For `mlx-gpu`,
+  threaded, the CPU's idle power was 2.0 and 3.2 W before two of its three runs, so that 0.2 to
+  0.3 W was left above it for a run in which 1.1 to 1.2 W was used by vbb alone: its CPU energy (1.2
+  mJ, against vbb's own 4.8 mJ) is too low, and so is its total, by 3 to 4 mJ at least. For
+  `coreml-cpu` with the NeuralNetwork model, threaded, it fell 3.5 mJ short of vbb's 79 mJ.
 - **vbb's own CPU energy is the steadier figure**, and is given beside the chip's. In the setups
   run on the CPU, the chip's CPU energy was otherwise 10 to 51 mJ above it (21 mJ for `ort-cpu`,
   threaded): energy spent by the rest of the CPU, and by other processes, rather than by vbb's
@@ -395,6 +405,8 @@ The energy per frame, in millijoules: the chip's, above its idle power, from pow
 
 The chip's power is logged by powermetrics, in one terminal, with sudo, while the session is run
 in another; the log is stopped (Ctrl-C) once the summary has been written:
+
+![A measuring session, from the power log to the tables](diagrams/measuring_session.svg)
 
 ```bash
 sudo powermetrics --samplers cpu_power,gpu_power,ane_power -i 100 -b 1 -o results/raw/powermetrics.txt

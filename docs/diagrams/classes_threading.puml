@@ -1,0 +1,55 @@
+@startuml classes_threading
+!include style.iuml
+title The machinery of run_threaded()
+
+class "run_threaded()" as run << (F,#CFE3F5) function >>
+
+class ThreadGroup {
+  -stop_ : function
+  -threads_ : vector<thread>
+  +start(body)
+  +~ThreadGroup() : all stopped, then joined
+}
+class "BoundedQueue<T>" as Queue {
+  -items_ : deque<T>
+  -capacity_ : size_t
+  -closed_ : bool
+  +push(item) : bool
+  +pop() : optional<T>
+  +close()
+}
+class "BufferPool<T>" as Pool {
+  -buffers_ : vector<unique_ptr<T>>
+  -free_ : vector<T*>
+  -closed_ : bool
+  +acquire() : Handle
+  +close()
+}
+class Handle << (T,#E5E7EB) unique_ptr<T, Returner> >> {
+  {field} the buffer is given back by its deleter
+}
+struct Item {
+  {field} frame : Handle (cv::Mat)
+  frame_size : cv::Size
+  {field} input : Handle (vector<float>)
+  g : Letterbox
+  out : ModelOutput
+  since_read : Timer
+  t : FrameTimes
+}
+class RunClock {
+  wall : Timer
+  energy : ProcessEnergy
+  unix_s : double
+  +start()
+}
+
+run *-- "1" ThreadGroup : 3 threads
+run *-- "3" Queue : of Items
+run *-- "2" Pool : frames, inputs
+run *-- "1" RunClock
+Queue o-- Item
+Item *-- "2" Handle
+Pool <.. Handle : given back to
+Pool ..> Handle : lent
+@enduml

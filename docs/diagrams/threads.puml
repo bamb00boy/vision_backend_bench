@@ -1,0 +1,36 @@
+@startuml threads
+!include style.iuml
+title run_threaded(): the threads, and how a run ends
+
+participant "calling thread\n(postprocess)" as C
+participant "reading\nthread" as R
+participant "preparing\nthread" as P
+participant "inference\nthread" as I
+
+C -> R ** : start
+C -> P ** : start
+C -> I ** : start
+
+loop for every frame, the stages at the same time
+  R -> P : queue 1: the decoded frame
+  P -> I : queue 2: the model's input
+  I -> C : queue 3: the model's output
+  C -> C : boxes found, callback, times kept
+end
+
+== a normal end ==
+R -> P : all frames read: queue 1 is closed
+P -> I : queue 1 drained: queue 2 is closed
+I -> C : queue 2 drained: queue 3 is closed
+C -> C : queue 3 drained
+C -> C : every thread is joined
+C -> C : the result is returned
+
+== an error in any stage ==
+P -> P : the first exception is kept
+P -> R : every queue and pool is closed,\nso every waiting thread is woken
+P -> I
+P -> C
+C -> C : every thread is joined
+C -> C : the exception is thrown again
+@enduml

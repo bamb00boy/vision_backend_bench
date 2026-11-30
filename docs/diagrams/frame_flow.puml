@@ -1,0 +1,60 @@
+@startuml frame_flow
+!include style.iuml
+title The threaded pipeline: the way of one frame
+
+|#F8FAFC|Reading thread|
+start
+:a frame buffer
+is taken from its pool;
+:**read**
+the frame is decoded
+(the video is restarted
+at its end with ~--loop);
+:queue 1;<<output>>
+|#FFFFFF|Preparing thread|
+if (~--prepare gpu?) then (no)
+  :**letterbox**
+  resized and padded
+  to 416 x 416;
+  :the frame buffer is
+  given back *;
+  :an input buffer is
+  taken from its pool;
+  :**convert**
+  HWC bytes to
+  CHW floats (NEON);
+else (yes)
+  :an input buffer is
+  taken from its pool;
+  #FDEBD8:**letterbox**, **convert**
+  at once, by vbb's
+  Metal kernel;
+  :the frame buffer is
+  given back *;
+endif
+:queue 2;<<output>>
+|#F8FAFC|Inference thread|
+:**inference**
+Backend::run();
+:the input buffer
+is given back;
+:queue 3;<<output>>
+|#FFFFFF|Calling thread|
+:**postprocess**
+decoding, NMS,
+boxes mapped back;
+:the callback is called,
+if there is one (~--draw);
+if (warm-up frame?) then (yes)
+  :counted; after the
+  last, the run's
+  clock is started;
+else (no)
+  :its times and
+  boxes are kept;
+endif
+stop
+legend left
+  ~* With ~--draw, the frame buffer is only given back once the boxes are drawn.
+endlegend
+@enduml

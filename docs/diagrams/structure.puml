@@ -1,0 +1,109 @@
+@startuml structure
+!include style.iuml
+title The parts of vbb, and what they are built on
+
+component vbb [
+  **vbb**
+  apps/vbb.cpp
+  one run of a video
+]
+component vbb_results [
+  **vbb-results**
+  apps/vbb_results.cpp
+  a summary of many runs
+]
+component pipeline [
+  **Pipeline**
+  pipeline (sequential, threaded),
+  bounded_queue, buffer_pool
+]
+component report [
+  **Reporting**
+  report, json, results
+]
+component frames [
+  **Frames**
+  video_reader, preprocess (NEON),
+  postprocess, draw, coco
+]
+component metal $APPLE [
+  **GPU preparation**
+  metal_prepare, kernels.metal
+]
+component backend [
+  **Backend**
+  the interface (backend.hpp), and the
+  registry, by which engines are made
+]
+component measure [
+  **Measuring**
+  timing, energy, powermetrics
+]
+component ort [
+  **OrtBackend**
+  ort_backend.cpp
+]
+component coreml $APPLE [
+  **CoreMlBackend**
+  coreml_backend.mm
+]
+component mps $APPLE [
+  **MpsGraphBackend**
+  mpsgraph_backend.mm
+]
+component mlx $APPLE [
+  **MlxBackend**
+  mlx_backend.cpp
+]
+component onnx [
+  **ONNX graph**
+  onnx_model, onnx_ops
+]
+component opencv $OUTSIDE [
+  OpenCV
+]
+component metallib $OUTSIDE [
+  Metal
+]
+component ortlib $OUTSIDE [
+  ONNX Runtime
+]
+component coremllib $OUTSIDE [
+  Core ML
+]
+component mpslib $OUTSIDE [
+  MPSGraph
+]
+component mlxlib $OUTSIDE [
+  MLX
+]
+
+vbb --> pipeline
+vbb --> report
+vbb_results --> report
+report --> pipeline
+report --> measure
+pipeline --> frames
+pipeline --> metal
+pipeline --> backend
+pipeline --> measure
+backend <|-- ort
+backend <|-- coreml
+backend <|-- mps
+backend <|-- mlx
+mps --> onnx
+mlx --> onnx
+frames --> opencv
+metal --> metallib
+ort --> ortlib
+coreml --> coremllib
+mps --> mpslib
+mlx --> mlxlib
+ortlib ..> coremllib
+
+legend right
+  <back:$PORTABLE>      </back>  portable: Linux and macOS
+  <back:$APPLE>      </back>  the Apple layer: macOS only
+  <back:$OUTSIDE>      </back>  a library or framework that is used
+endlegend
+@enduml
