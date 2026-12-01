@@ -111,8 +111,10 @@ cmake --preset release && cmake --build --preset release && ctest --preset relea
 ./build/release/apps/vbb --video samples/clip_1080p.mp4 --model models/yolox_nano.onnx --loop
 ```
 
-- **Needed:** only a C/C++ compiler (Xcode or its Command Line Tools on macOS, `build-essential` on
-  Linux).
+- **Needed:** a C/C++ compiler (Xcode or its Command Line Tools on macOS, `build-essential` on Linux),
+  and curl, tar and unzip.
+- **Needed on Linux too:** FFmpeg's development packages (`pkg-config libavcodec-dev libavformat-dev
+  libswscale-dev`), without which `.mp4` files can't be read.
 - **Installed:** everything else goes into `deps/`, at pinned versions and SHA-256 checksums
   ([scripts/bootstrap.sh](scripts/bootstrap.sh)), and is listed in `deps/MANIFEST.txt`.
 - **Optional:** MLX (about 180 MB, macOS only) is left out with `VBB_APPLE=OFF ./scripts/bootstrap.sh`.
@@ -280,7 +282,7 @@ The figures are in [docs/backends.md](docs/backends.md#correctness).
 | **Errors** | the first exception is kept, everything is stopped and joined, and it's thrown again to the caller |
 | **NEON** | as fast as the loop vectorised by clang, and kept so that the speed doesn't depend on that; checked bit for bit |
 | **Objective-C++** | confined to three `.mm` files and a header of theirs, behind C++ headers without any Apple type |
-| **Dependencies** | none outside the repository but a compiler; pinned and checksummed |
+| **Dependencies** | outside the repository, only a compiler and common tools, and FFmpeg's packages on Linux; the rest is installed into it, at pinned versions |
 
 The reasons, and what was decided against, are given in
 [docs/architecture.md](docs/architecture.md#design-notes).
