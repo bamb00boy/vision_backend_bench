@@ -11,9 +11,10 @@ A video object detector and benchmark, written in C++20 (`vbb`).
 - **Compared:** the same frames on 12 backends, on the CPU, the GPU and the Neural Engine of a Mac:
   ONNX Runtime, Core ML, MPSGraph and MLX.
 
-**Contents:** [Results](#results-at-a-glance) · [Quick start](#quick-start) ·
-[Options](#options) · [Structure](#structure) · [Flow](#flow) · [States](#states) ·
-[Backends](#backends) · [Energy](#energy) · [Correctness](#correctness) ·
+**Contents:** [Results](#results-at-a-glance) · [Which backend to use](#which-backend-to-use) ·
+[Quick start](#quick-start) · [Options](#options) · [Structure](#structure) · [Flow](#flow) ·
+[States](#states) · [Backends](#backends) · [Energy](#energy) ·
+[Correctness](#correctness) · [Design notes](#design-notes) · [Limitations](#limitations) ·
 [Documentation](#documentation)
 
 ## Results at a glance
@@ -73,6 +74,24 @@ The inference time and the energy (the chip's, above its idle power) are those o
 pipeline. ONNX Runtime was given 2 CPU threads.
 
 </details>
+
+## Which backend to use
+
+For this model, on this Mac:
+
+| When | Backend | Why |
+|---|---|---|
+| **speed and battery life matter** | `coreml-ane`, NeuralNetwork, rewritten | 386 fps for 9 mJ a frame, with boxes that overlap YOLOX's by at least 0.99 |
+| **only speed matters** | `coreml-ane`, 16-bit ML Program, rewritten | 453 fps, but single boxes overlap YOLOX's by as little as 0.75 |
+| **32-bit results are needed** | `mlx-gpu` or `mpsgraph` for speed, `coreml-gpu` for energy | 244, 207 and 173 fps, with no raw output off by 0.0002 or more |
+| **the start must be quick** | `ort-cpu`, `mpsgraph` or `mlx-gpu` | loaded in about 0.1 s, against 0.8 to 1.8 s for the Neural Engine (but MLX's very first run takes about 5 s) |
+| **it must run on Linux too** | `ort-cpu` | 74 fps, identical to YOLOX's results bit for bit |
+
+- **Not worth using:** `mlx-cpu` (16 fps), and a 32-bit ML Program on the Neural Engine, by which it isn't
+  run at all (Core ML falls back to the CPU).
+- **Worth checking for any model:** where its operations are planned to be run. The few that were left
+  to the CPU cost half to 70% of the time here, and 70 to 80% of the energy.
+- The overlaps are those of the 10 boxes of one frame (see [Correctness](#correctness)).
 
 ## Quick start
 
@@ -250,6 +269,37 @@ ctest --preset release
 ```
 
 The figures are in [docs/backends.md](docs/backends.md#correctness).
+
+## Design notes
+
+| Question | Answer |
+|---|---|
+| **Threads** | one for each of the reading, the preparation and the inference; the post-processing is done on the caller's. A backend is only used by one thread |
+| **Backpressure** | queues of a fixed size: a stage that is too fast is made to wait |
+| **Buffers** | lent by pools, with one owner at a time, and given back by RAII: nothing is allocated per frame but the model's output |
+| **Errors** | the first exception is kept, everything is stopped and joined, and it's thrown again to the caller |
+| **NEON** | as fast as the loop vectorised by clang, and kept so that the speed doesn't depend on that; checked bit for bit |
+| **Objective-C++** | confined to three `.mm` files and a header of theirs, behind C++ headers without any Apple type |
+| **Dependencies** | none outside the repository but a compiler; pinned and checksummed |
+
+The reasons, and what was decided against, are given in
+[docs/architecture.md](docs/architecture.md#design-notes).
+
+## Limitations
+
+- **One of each:** one Mac (an M1 Pro), one macOS version, one model (YOLOX-Nano, at 416×416, one frame at
+  a time) and one video were measured.
+- **Energy:** the chip's is macOS's own estimate, and noisy for the fastest setups, whose runs last only 1.3
+  to 2.1 s.
+- **Latency:** the video is read as fast as it can be decoded, so the queues are kept full. Frames that
+  arrive at a camera's pace weren't measured.
+- **16-bit floats:** on the Neural Engine, boxes and scores differ from the reference, by much more with
+  the ML Program than with the older NeuralNetwork format.
+- **The rewrites are made in the Core ML models only:** through ONNX Runtime, the Neural Engine is still
+  held back by the same two parts of the model.
+- **MPSGraph and MLX:** only the 10 operations found in YOLOX's models are supported.
+- **CI:** the portable core is tested on Linux and macOS. The Apple layer is tested locally, as GitHub's
+  Macs are virtual machines.
 
 ## Documentation
 

@@ -10,6 +10,7 @@ from them by [scripts/render_diagrams.sh](../scripts/render_diagrams.sh).
 - [Flow](#flow): [one frame](#one-frame), [the threads](#the-threads),
   [a measuring session](#a-measuring-session)
 - [States](#states): [one run](#one-run), [one queue](#one-queue)
+- [Design notes](#design-notes)
 - [Making the diagrams](#making-the-diagrams)
 
 ## Structure
@@ -113,6 +114,66 @@ from them by [scripts/render_diagrams.sh](../scripts/render_diagrams.sh).
 
 - `push()` and `pop()` are the only operations that wait, and every waiting thread is woken by
   `close()`.
+
+## Design notes
+
+### The threading model
+
+- **Four stages, three threads and the caller's.** The reading, the preparation and the inference have a
+  thread each; the post-processing is done on the calling thread, so that the callback is called there.
+- **The model is run by one thread only.** Many engines can't be called from several threads at once, and
+  ONNX Runtime has threads of its own (2 by default, so that the pipeline's aren't competed with).
+- **Decided against:** several threads by which the model is run, as they'd compete with the engine's own;
+  and `std::jthread`, which is still marked as experimental in the libc++ of Xcode 16, so `std::thread`
+  is used in a small RAII group.
+
+### Backpressure
+
+- **Bounded queues**, of 4 frames by default: enough for an occasional slow frame to be absorbed, and
+  few enough for the memory to stay bounded.
+- **A mutex and two condition variables** are used, not a lock-free ring: the locking is expected to
+  take microseconds, against milliseconds of work per frame, and it's understood by ThreadSanitizer.
+- **Ending is part of the design.** A queue that is closed still hands out what is left, so that a run
+  ends without a frame being lost; on an error, everything is closed at once.
+
+### Who owns each buffer
+
+| Buffer | Made | Owned by | Given back |
+|---|---|---|---|
+| decoded frame (6 MB for 1080p) | 3 × queue + 4 at the start; memory taken on first use | the frame's `Item` | after the letterbox, or after the callback if there is one |
+| letterboxed image | one | the preparing thread | never: it's reused |
+| model's input (2 MB) | queue + 2 at the start | the frame's `Item` | right after the inference |
+| model's output (1.2 MB) | for every frame, by the engine | the frame's `Item` | freed after the post-processing |
+| boxes | for every frame | `RunResult` | kept |
+
+- A buffer always has one owner: handles are `std::unique_ptr`s, whose deleter gives the buffer back to
+  its pool, so none can be leaked, forgotten or given back twice.
+- There are enough buffers for every queue to be full and every stage to hold a frame, so a stage is
+  never held back by a pool, only by a queue.
+
+### Why NEON
+
+- The conversion from HWC bytes to CHW floats is run on every frame, over 519,168 values.
+- The hand-written NEON isn't faster than the plain loop, which is vectorised by clang at `-O3`
+  ([benchmarks.md](benchmarks.md#the-preparation-on-the-cpu)). It's kept so that the speed doesn't depend
+  on that, and as a check: both give the same output, bit for bit.
+
+### The Objective-C++ boundary
+
+- **Three files** are written in Objective-C++ (`coreml_backend.mm`, `mpsgraph_backend.mm` and
+  `metal_prepare.mm`), with a header for what they share (`apple_support.hpp`), and compiled with ARC.
+- **No Apple type is found in a C++ header:** the compute units are an `enum class` of vbb's own, and the
+  Objective-C objects of `MetalPrepare` are hidden behind a pointer to an incomplete type (PIMPL).
+- **Each call into Apple's frameworks is made in an autorelease pool of its own**, since vbb's threads
+  have none, and memory would grow with every frame otherwise. A C++ exception is caught inside the pool,
+  and thrown again after it.
+- MLX has a C++ interface, so its backend is plain C++.
+
+### Two clocks
+
+- The stages are timed with `steady_clock`, which is never moved.
+- The start and the end of the timed frames are also kept in the system's time, as that is the clock
+  shared with powermetrics.
 
 ## Making the diagrams
 
